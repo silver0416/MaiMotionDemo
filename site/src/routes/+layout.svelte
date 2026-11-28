@@ -10,7 +10,7 @@
   import AppTopbar from '$lib/app/AppTopbar.svelte';
   import { initPlatform } from '$lib/app/platform.svelte';
   import TabBar from '$lib/app/TabBar.svelte';
-  import { SITE } from '$lib/nav';
+  import { formatBuildTime, SITE } from '$lib/nav';
   import InstallPrompt from '$lib/pwa/InstallPrompt.svelte';
   import { registerPwa } from '$lib/pwa/register';
   import MenuSheet from '$lib/shell/MenuSheet.svelte';
@@ -172,7 +172,7 @@
       {@render children()}
     </main>
     <footer class="site-foot">
-      <p>依規則推算的打法建議，不代表官方判定或唯一正確打法。</p>
+      <p>文檔網頁最後建置時間：<time class="mono" datetime={SITE.buildTime}>{formatBuildTime(SITE.buildTime)}</time></p>
       <p>本手冊對應 App 版本 <span class="mono">v{SITE.appVersion}</span></p>
     </footer>
   </div>

@@ -143,6 +143,8 @@ export default defineConfig({
   },
   define: {
     __APP_VERSION__: JSON.stringify(appVersion),
+    // 建置時間（ISO 8601、UTC）：設定檔載入時取一次，頁尾換成台灣時間顯示。
+    __BUILD_TIME__: JSON.stringify(new Date().toISOString()),
     // 緊急開關：PWA_KILL_SWITCH=1 建置出的 service worker 會清空快取並取消註冊，頁面也不再註冊（見 README「Web App（PWA）」）。
     __PWA_KILL_SWITCH__: JSON.stringify(process.env.PWA_KILL_SWITCH === '1'),
   },

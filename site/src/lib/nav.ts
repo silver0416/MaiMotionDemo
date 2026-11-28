@@ -15,7 +15,20 @@ export const SITE = {
   github: 'https://github.com/silver0416/MaiMotionDemo',
   /** 手冊對應的 App 版本（建置時讀 repo 根目錄的 package.json）。 */
   appVersion: __APP_VERSION__,
+  /** 文件站的建置時間（ISO 8601、UTC，建置時取一次）；頁尾用 formatBuildTime 換成台灣時間。 */
+  buildTime: __BUILD_TIME__,
 } as const;
+
+/**
+ * 把 ISO 時間換成台灣時間的「2026-11-28 11:20」。
+ * 台灣固定 UTC+8、沒有日光節約，直接加 8 小時再讀 UTC 欄位，
+ * 不依賴執行環境的時區與語系，預先算繪和瀏覽器端得到的字串一定相同。
+ */
+export function formatBuildTime(iso: string): string {
+  const t = new Date(Date.parse(iso) + 8 * 60 * 60 * 1000);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${t.getUTCFullYear()}-${pad(t.getUTCMonth() + 1)}-${pad(t.getUTCDate())} ${pad(t.getUTCHours())}:${pad(t.getUTCMinutes())}`;
+}
 
 export type SectionId = 'intro' | 'quick' | 'start' | 'play' | 'annotate' | 'model' | 'more';
 
