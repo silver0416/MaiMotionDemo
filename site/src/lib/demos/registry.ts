@@ -2,7 +2,7 @@
  * 演示清單：<Demo id="…" /> 的 id → 元件檔（相對於 src/lib/demos/）與 props。
  * - 盤面演示（kind: 'disc'，徽章「核心實際結果」）：一律是 ./disc/DiscDemo.svelte，props { name: id }；
  *   資料由 scripts/gen-demos.mjs 呼叫 Rust 核心產生，存成 ./data/<id>.json。
- * - 示意動畫（kind: 'ui'，徽章「示意」）：./ui/<PascalCase>.svelte；disc-legend、palm-radius、glide-rule 例外放 ./disc/。
+ * - 示意動畫（kind: 'ui'，徽章「示意」）：./ui/<PascalCase>.svelte；disc-legend 例外放 ./disc/。
  * ratio 是載入前預留的長寬比（寬 / 高），避免版面跳動；元件做好後若比例不同，改這裡。
  * reserve：高度不是固定比例（盤面正方形＋固定高度的原文列與播放列、示意動畫的固定列高與旁白列），
  * 改用「高 = k × 寬 + b」預留，寬是舞台寬度（./disc/ 的最寬 480px，其他撐滿內容寬）；
@@ -56,22 +56,12 @@ const DISC_SOURCE_CHARS: Record<(typeof DISC_IDS)[number], number> = {
   'hold-other-hand': 25,
   'slide-basic': 24,
   swap: 36,
-  cross: 27,
   'slide-long': 27,
-  jack: 18,
-  abab: 22,
-  'abab-far': 22,
-  stair: 26,
-  palm: 25,
-  'palm-hold': 56,
-  wifi: 18,
-  'wifi-one-hand': 24,
-  'slide-palm': 34,
   'touch-kinds': 35,
   shapes: 73,
 };
 
-/** 畫在盤面上的三個示意動畫，實測同上（480px／滑鼠 332.8px／觸控 343.2px）。 */
+/** 畫在盤面上的示意動畫，實測同上（480px／滑鼠 332.8px／觸控 343.2px）。 */
 const UI_DISC_RESERVE: Record<string, DemoReserve> = {
   // 滑鼠 480→932.4、332.8→927.6；觸控 480→932.4、343.2→938
   // steps：2026-11-15 在舞台寬 300～480px 逐 px 重量（圖例換行造成階梯；480px 時已是 953.4）。
@@ -81,24 +71,6 @@ const UI_DISC_RESERVE: Record<string, DemoReserve> = {
     steps: {
       fine: [[0, 1, 835], [308, 1, 635.8], [318, 1, 616.6], [332, 1, 597.4], [356, 1, 578.2], [380, 1, 559], [402, 1, 539.8], [466, 1, 473.4]],
       coarse: [[0, 1, 835], [308, 1, 635.8], [318, 1, 616.6], [332, 1, 597.4], [356, 1, 578.2], [380, 1, 559], [402, 1, 539.8], [466, 1, 473.4]],
-    },
-  },
-  // 滑鼠 480→686.8、332.8→558.8；觸控 480→708.8、343.2→591.2
-  'palm-radius': {
-    fine: [0.8696, 269.4],
-    coarse: [0.8596, 296.2],
-    steps: {
-      fine: [[0, 1, 250.2], [324, 1, 225.4], [348, 1, 206.2]],
-      coarse: [[0, 1, 272.2], [324, 1, 247.4], [348, 1, 228.2]],
-    },
-  },
-  // 滑鼠 480→580.8、332.8→601.6；觸控 480→612.8、343.2→633.6
-  'glide-rule': {
-    fine: [-0.1413, 648.6],
-    coarse: [-0.152, 685.8],
-    steps: {
-      fine: [[0, 0, 621.2], [325, 0, 600.4], [346, 0, 579.6]],
-      coarse: [[0, 0, 653.2], [325, 0, 632.4], [346, 0, 611.6]],
     },
   },
 };
@@ -181,17 +153,7 @@ const DISC_IDS = [
   'hold-other-hand',
   'slide-basic',
   'swap',
-  'cross',
   'slide-long',
-  'jack',
-  'abab',
-  'abab-far',
-  'stair',
-  'palm',
-  'palm-hold',
-  'wifi',
-  'wifi-one-hand',
-  'slide-palm',
   'touch-kinds',
   'shapes',
 ] as const;
@@ -201,16 +163,14 @@ const UI_IDS = [
   'disc-legend',
   'simai-timing',
   'cost-groups',
-  'palm-radius',
-  'glide-rule',
   'loop-markers',
   'annotate-keys',
   'branch-lanes',
   'video-align',
 ] as const;
 
-/** 這三個示意動畫畫在盤面上，元件放 ./disc/。 */
-const UI_IN_DISC = new Set<string>(['disc-legend', 'palm-radius', 'glide-rule']);
+/** 這個示意動畫畫在盤面上，元件放 ./disc/。 */
+const UI_IN_DISC = new Set<string>(['disc-legend']);
 
 export type DemoId = (typeof DISC_IDS)[number] | (typeof UI_IDS)[number];
 

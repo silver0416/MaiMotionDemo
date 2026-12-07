@@ -1,11 +1,9 @@
 ---
 title: 從原始碼建置
-description: 自己從原始碼執行或建立正式執行檔需要的工具、指令與常見問題。
+description: 一般使用直接下載執行檔就好，這頁給的是想自己從原始碼執行或建置的人。
 order: 5
 keywords: [編譯, 原始碼, 開發, 自己建置, compile, build, Rust, cargo, Node.js, npm, Tauri, Vite, 開發版]
 ---
-
-一般使用直接[下載執行檔](/start/install)就好。這頁給想自己從原始碼執行或建置的人。
 
 ## 需要準備什麼
 
@@ -22,7 +20,7 @@ keywords: [編譯, 原始碼, 開發, 自己建置, compile, build, Rust, cargo,
 
 在專案根目錄的 PowerShell 執行：
 
-```powershell
+```
 npm.cmd ci
 npm.cmd run tauri dev
 ```
@@ -31,7 +29,7 @@ npm.cmd run tauri dev
 
 ## 建立正式執行檔
 
-```powershell
+```
 npm.cmd run tauri build -- --no-bundle
 ```
 
@@ -39,7 +37,7 @@ npm.cmd run tauri build -- --no-bundle
 
 ## 只開介面預覽
 
-單獨執行 `npm.cmd run dev` 只會開啟介面預覽，**沒有分析核心**：不能解析輸入，「生成」也不能用。畫面上會標示「瀏覽器預覽」。要實際分析譜面，請用 `npm.cmd run tauri dev` 或正式版執行檔。
+單獨執行 `npm.cmd run dev` 只會開啟介面預覽，**沒有分析核心**，不能解析輸入，「生成」也不能用，畫面上會標示「瀏覽器預覽」。要實際分析譜面，請用 `npm.cmd run tauri dev` 或正式版執行檔。
 
 ## PowerShell 執行 npm 報路徑錯誤
 
@@ -51,4 +49,4 @@ npm.cmd run tauri build -- --no-bundle
 
 ## 瀏覽器裡「生成」按鈕不能用
 
-瀏覽器預覽沒有分析核心，這是預期的行為。請開啟 Tauri 桌面程式。
+瀏覽器預覽沒有分析核心，這是預期的行為，請開啟 Tauri 桌面程式。

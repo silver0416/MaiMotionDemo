@@ -162,7 +162,7 @@ export function sectionById(id: string): Section | undefined {
   return SECTIONS.find((section) => section.id === id);
 }
 
-/** 依網址的兩段（內容資料夾、slug）找頁面，例如 findPage('charts', 'new') → /charts/new。 */
+/** 依網址的兩段（內容資料夾、slug）找頁面，例如 findPage('charts', 'search') → /charts/search。 */
 export function findPage(dir: string, slug: string): Page | undefined {
   return PAGES.find((page) => page.dir === dir && page.slug === slug);
 }

@@ -219,7 +219,7 @@
       </div>
     {/if}
     <p class="help-line">
-      安裝遇到問題？看<a href="/start/install">下載與啟動</a>或<a href="/more/faq">常見問題</a>。
+      安裝遇到問題？看<a href="/start/install">下載與啟動</a>或<a href="/quick/faq">常見問題</a>。
     </p>
   </footer>
 </div>

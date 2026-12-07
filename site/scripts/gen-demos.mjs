@@ -20,7 +20,7 @@ const exe = join(repoRoot, 'target', 'release', process.platform === 'win32' ? '
 
 // App 的預設參數：直接沿用前端的投影函式。評分方式固定用基座 V4.3：App 的預設 2026-11-24 起是 TemotoAI-2 浅葱，
 // 但這些演示說明的是規則與成本，不跟著 AI 模型重訓而變。重算後若和浅葱的結果不同，對應文件要寫明是 V4.3
-// （2026-11-24 對過：只有 abab 與 stair 不同，model/taps.md 已註明）。
+// （2026-11-24 對過時只有 abab 與 stair 不同；這兩個演示已隨 model/taps.md 刪除）。
 const contract = await import(pathToFileURL(join(repoRoot, 'frontend', 'src', 'lib', 'contract.ts')).href);
 const solverConfig = contract.projectConfig(contract.withScoring(contract.DEFAULT_DRAFT, { kind: 'base', id: 'v4.3' }));
 
@@ -30,17 +30,7 @@ const DEMOS = [
   ['hold-other-hand', '(120){4}8h[4:4]/1,2,3,4,E'],
   ['slide-basic', '(120){4}1-5[4:3],8,7,6,E'],
   ['swap', '(120){4}1-5[4:1]/5-1[4:1],{16},,,1,E'],
-  ['cross', '(120){4}1-5[4:1]/5-1[4:1],E'],
   ['slide-long', '(120){4}8>4[1##3],,,,,,,8,E'],
-  ['jack', '(240){24}1,1,1,1,E'],
-  ['abab', '(240){24}1,2,1,2,1,2,E'],
-  ['abab-far', '(240){24}1,8,1,8,1,8,E'],
-  ['stair', '(200){16}6,5,4,3,2,1,8,7,E'],
-  ['palm', '(120){4}Ch[4:2]/B1/E1/7,E'],
-  ['palm-hold', '(190){4}1h[4:15],,,Ch[1:3],,,,,B1,B8,B2,B7,B3,B6,B4,B5,E'],
-  ['wifi', '(120){4}1w5[4:2],E'],
-  ['wifi-one-hand', '(120){4}1w5[4:2],{8},C,E'],
-  ['slide-palm', '(120){4}1-5[4:1]/8h[4:3],{16},B2,E'],
   ['touch-kinds', '(120){4}A1f,B3,Cf,D5f,E7,Chf[4:2],E'],
   ['shapes', '(120){2}1-5[4:1],3^6[4:1],5v2[4:1],7q3[4:1],1s5[4:1],8w4[4:1],2V84[4:1],E'],
 ];
