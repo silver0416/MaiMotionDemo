@@ -174,6 +174,7 @@
     <footer class="site-foot">
       <p>文檔網頁最後建置時間：<time class="mono" datetime={SITE.buildTime}>{formatBuildTime(SITE.buildTime)}</time></p>
       <p>本手冊對應 App 版本 <span class="mono">v{SITE.appVersion}</span></p>
+      <p><a class="foot-link" href="/privacy">隱私權政策</a></p>
     </footer>
   </div>
 </div>
@@ -222,6 +223,17 @@
 
   main:focus-visible {
     outline: none;
+  }
+
+  /* 頁尾連結：跟頁尾文字同色，加底線才看得出能點。 */
+  .foot-link {
+    color: inherit;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  .foot-link:hover {
+    color: var(--c-text);
   }
 
   .site-foot {
