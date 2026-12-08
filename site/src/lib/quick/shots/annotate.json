@@ -1,6 +1,6 @@
 {
   "flow": "annotate",
-  "app": "1.3.2",
+  "app": "1.3.4",
   "viewport": {
     "width": 1280,
     "height": 800,
@@ -10,42 +10,42 @@
     {
       "id": "start",
       "src": "/shots/quick/annotate-start.webp",
-      "bytes": 88378
+      "bytes": 88156
     },
     {
       "id": "panel",
       "src": "/shots/quick/annotate-panel.webp",
-      "bytes": 104456
+      "bytes": 104040
     },
     {
       "id": "selected",
       "src": "/shots/quick/annotate-selected.webp",
-      "bytes": 103106
+      "bytes": 102710
     },
     {
       "id": "key1",
       "src": "/shots/quick/annotate-key1.webp",
-      "bytes": 102002
+      "bytes": 101698
     },
     {
       "id": "key2",
       "src": "/shots/quick/annotate-key2.webp",
-      "bytes": 108426
+      "bytes": 108372
     },
     {
       "id": "key3",
       "src": "/shots/quick/annotate-key3.webp",
-      "bytes": 113040
+      "bytes": 112658
     },
     {
       "id": "key4",
       "src": "/shots/quick/annotate-key4.webp",
-      "bytes": 112734
+      "bytes": 112174
     },
     {
       "id": "key5",
       "src": "/shots/quick/annotate-key5.webp",
-      "bytes": 98880
+      "bytes": 98596
     }
   ],
   "steps": [

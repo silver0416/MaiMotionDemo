@@ -203,7 +203,7 @@
   });
   const userReplay = act(() => {
     if (selected === null || !synced) {
-      player.say = '先對齊並選一顆音符，才能重播這顆。';
+      player.say = '先對齊並選一顆 Note，才能重播這顆。';
       return;
     }
     selectNote(selected);
@@ -212,7 +212,7 @@
 
   const player: DemoPlayer = new DemoPlayer({
     intro: '影片同步：把影片和譜面對齊一次。',
-    outro: '示範結束。換你試試：逐格（←／→）、設為第一顆、微調，或選一顆音符。',
+    outro: '示範結束。換你試試：逐格（←／→）、設為第一顆、微調，或選一顆 Note。',
     reset,
     steps: [
       { say: '一開始兩條是錯開的：譜面第一顆在 0 秒，影片裡手要到 1.2 秒左右才拍到。', hold: 2400 },
@@ -240,7 +240,7 @@
         hold: 2200,
       },
       {
-        say: `在主視窗選一顆音符：影片跳到判定前 ${PRE} 秒，以 ${CUE_RATE}× 播到判定後 ${POST} 秒，再停回判定那一格。`,
+        say: `在主視窗選一顆 Note：影片跳到判定前 ${PRE} 秒，以 ${CUE_RATE}× 播到判定後 ${POST} 秒，再停回判定那一格。`,
         target: () => notesEl?.querySelector('[data-note="2"]'),
         run: () => selectNote(2),
         hold: 2800,
@@ -321,7 +321,7 @@
             <span class="field-label">檢查</span>
             <div class="btn-group btn-group--fill">
               <button class="btn-group-item" onclick={() => userShow(0)} disabled={!synced}>第一顆</button>
-              <button class="btn-group-item" onclick={() => selected !== null && userShow(NOTES[selected].t)} disabled={!synced || selected === null}>選取的音符</button>
+              <button class="btn-group-item" onclick={() => selected !== null && userShow(NOTES[selected].t)} disabled={!synced || selected === null}>選取的 Note</button>
               <button class="btn-group-item" bind:this={lastBtn} onclick={() => userShow(LAST)} disabled={!synced}>最後一顆</button>
             </div>
           </div>
@@ -380,8 +380,8 @@
     </div>
 
     <div class="notes">
-      <span class="title">在主視窗選音符</span>
-      <div class="note-buttons" role="group" aria-label="選一顆音符" bind:this={notesEl}>
+      <span class="title">在主視窗選 Note</span>
+      <div class="note-buttons" role="group" aria-label="選一顆 Note" bind:this={notesEl}>
         {#each NOTES as note, index (index)}
           <button
             class="btn note-btn mono"

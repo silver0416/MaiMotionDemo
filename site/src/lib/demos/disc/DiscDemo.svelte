@@ -611,7 +611,7 @@
           viewBox={VIEW_BOX}
           preserveAspectRatio="xMidYMid meet"
           role="img"
-          aria-label={`maimai 盤面：音符與左右手軌跡。${demo ? ariaTime : '載入中'}`}
+          aria-label={`maimai 盤面：Notes 與左右手軌跡。${demo ? ariaTime : '載入中'}`}
         >
           {#if !demo}
             <!-- 載入中：黑底骨架，固定長寬比，不跳動。 -->

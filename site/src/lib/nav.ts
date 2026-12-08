@@ -58,11 +58,11 @@ export interface Section {
 
 // 每一章寫成一行：scripts/build-index.mjs 逐行讀 id、title、dirs（搜尋索引的章節名），不要拆成多行。
 export const SECTIONS: readonly Section[] = [
-  { id: 'intro', title: '認識 MaiMotionDemo', tone: 'guide', blurb: '它在做什麼、怎麼推算手順，以及為什麼需要你的標註。' },
+  { id: 'intro', title: '認識 MaiMotionDemo', tone: 'guide', blurb: '它在做什麼、怎麼推算手順，以及為什麼需要你的標注。' },
   { id: 'quick', title: '基礎操作演示', tone: 'guide', blurb: '第一次用？跟著實際畫面一步一步做，只教最基本的。' },
   { id: 'start', title: '開始使用', tone: 'detail', dirs: ['start', 'charts'], blurb: '安裝 App、認識介面、搜尋或貼上譜面，再播放看兩隻手怎麼動。' },
   { id: 'play', title: '播放與檢視', tone: 'detail', blurb: '播放、逐格與循環片段，看懂盤面上的每個記號。' },
-  { id: 'annotate', title: '真人手順標註', tone: 'detail', blurb: '自己標出左右手，對照影片，和模型的建議比一比。' },
+  { id: 'annotate', title: '真人手順標注', tone: 'detail', blurb: '自己標出左右手，對照影片，和模型的建議比一比。' },
   { id: 'model', title: '模型原理', tone: 'detail', blurb: '各種打法怎麼比較、為什麼會換手，以及可以調整的偏好。' },
   { id: 'more', title: '其他', tone: 'detail', blurb: '常見問題、設定與其他說明。' },
 ];

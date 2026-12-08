@@ -1,6 +1,6 @@
 {
   "flow": "open",
-  "app": "1.3.2",
+  "app": "1.3.4",
   "viewport": {
     "width": 1280,
     "height": 800,
@@ -10,7 +10,7 @@
     {
       "id": "home",
       "src": "/shots/quick/search-home.webp",
-      "bytes": 54166,
+      "bytes": 54216,
       "reused": true
     }
   ],

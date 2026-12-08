@@ -192,7 +192,7 @@
       <Keycap cap="B" label="切換打法" lit={player.lit === 'B'} onclick={userCycle} />
     </div>
 
-    <div class="list" role="listbox" aria-label="逐顆標註清單（示意）" bind:this={listEl}>
+    <div class="list" role="listbox" aria-label="逐顆標注清單（示意）" bind:this={listEl}>
       {#each ROWS as item, index (item.num)}
         {@const cells = cellsOf(item.num)}
         {@const hand = handOf(item)}

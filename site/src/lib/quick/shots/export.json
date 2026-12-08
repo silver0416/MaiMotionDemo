@@ -1,6 +1,6 @@
 {
   "flow": "export",
-  "app": "1.3.2",
+  "app": "1.3.4",
   "viewport": {
     "width": 1280,
     "height": 800,
@@ -10,22 +10,22 @@
     {
       "id": "list",
       "src": "/shots/quick/export-list.webp",
-      "bytes": 93040
+      "bytes": 92746
     },
     {
       "id": "menu",
       "src": "/shots/quick/export-menu.webp",
-      "bytes": 98126
+      "bytes": 97738
     },
     {
       "id": "picked1",
       "src": "/shots/quick/export-picked1.webp",
-      "bytes": 94276
+      "bytes": 94000
     },
     {
       "id": "picked2",
       "src": "/shots/quick/export-picked2.webp",
-      "bytes": 94896
+      "bytes": 94662
     }
   ],
   "steps": [

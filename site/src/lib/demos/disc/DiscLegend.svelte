@@ -61,11 +61,11 @@
     { id: 'touch', name: 'Touch', text: '四片三角形往落點收攏，尖端相碰就是判定' },
     { id: 'touchHold', name: 'Touch Hold', text: '斜向的四片三角形；按住後外框從正上方亮起，亮滿一圈就放開' },
     { id: 'break', name: 'Break', text: '換成橘色，形狀不變' },
-    { id: 'ex', name: 'EX', text: '音符周圍多一圈柔和的光暈' },
+    { id: 'ex', name: 'EX', text: 'Notes 周圍多一圈柔和的光暈' },
     { id: 'left', name: '左手 L', text: '粉紅色；碰到盤面時實心，外面多一圈接觸環' },
     { id: 'right', name: '右手 R', text: '藍色；沒碰盤面時空心，下方寫目前在做什麼' },
     { id: 'trail', name: '最近軌跡', text: '手後面拖著的粗線，是最近一小段的移動' },
-    { id: 'tags', name: '音符旁的標籤', text: '這顆分給哪隻手：L、R，中途換手寫 L→R' },
+    { id: 'tags', name: 'Notes 標籤', text: '這顆分給哪隻手：L、R，中途換手寫 L→R' },
     { id: 'handover', name: '換手菱形', text: 'Slide 中途換手的位置，上面寫「換手 L→R」' },
     { id: 'palm', name: '手掌虛線圓', text: '一隻手掌同時蓋住好幾個 Touch' },
   ];
@@ -134,7 +134,7 @@
 <div class="legend">
   <div class="stage-box">
     <div class="mm-frame">
-      <svg class="mm-disc legend-svg" class:has-active={active !== null} viewBox={VIEW_BOX} role="img" aria-label="盤面圖例：各種音符、手、軌跡、標籤、換手菱形與手掌虛線圓">
+      <svg class="mm-disc legend-svg" class:has-active={active !== null} viewBox={VIEW_BOX} role="img" aria-label="盤面圖例：各種 Notes、手、軌跡、標籤、換手菱形與手掌虛線圓">
         <DiscBoard center={CENTER} radius={DISC_RADIUS} />
 
         <!-- EX 的光暈：墊在音符底下的那一筆過這個模糊濾鏡（同 DiscStage）。 -->

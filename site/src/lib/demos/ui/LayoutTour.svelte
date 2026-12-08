@@ -36,7 +36,7 @@
       id: 'disc',
       where: '中間',
       name: '盤面',
-      desc: '兩隻手怎麼移動都畫在這裡。在盤面點一顆音符，右側會自動切到「音符」分頁。',
+      desc: '兩隻手怎麼移動都畫在這裡。在盤面點一顆 Note，右側會自動切到「逐項」分頁。',
       href: '/start/disc',
     },
     {
@@ -57,8 +57,8 @@
     {
       id: 'note',
       where: '右側分頁',
-      name: '音符',
-      desc: '看選取音符的時間、分給哪隻手、滑行區段。',
+      name: '逐項',
+      desc: '看選取 Note 的時間、分給哪隻手、滑行區段。',
       href: '/play/notes',
       icon: 'circle-dot',
     },
@@ -81,7 +81,7 @@
     {
       id: 'annotate',
       where: '右側分頁',
-      name: '標註',
+      name: '標注',
       desc: '記錄真人實際的左右手，和模型比對，或開影片對照。',
       href: '/annotate/basics',
       icon: 'hand',

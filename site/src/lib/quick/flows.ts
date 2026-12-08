@@ -151,12 +151,12 @@ export const TOURS = {
     keys: ANNOTATE_KEYS,
     label: '實際畫面：用鍵盤標出左右手',
     intro: '用鍵盤一顆一顆標出左右手。',
-    outro: '完成。標註存在這筆譜面紀錄裡。',
+    outro: '完成。標注存在這筆譜面紀錄裡。',
     say: {
-      tab: '按右邊的「標註」分頁',
-      first: '在清單點第一顆音符',
+      tab: '按右邊的「標注」分頁',
+      first: '在清單點第一顆 Note',
       ...keySay(annotate as unknown as ShotManifest),
-      progress: '上面的數字是已確認的數量，標註會自動存起來',
+      progress: '上面的數字是已確認的數量，標注會自動存起來',
     },
   },
   export: {

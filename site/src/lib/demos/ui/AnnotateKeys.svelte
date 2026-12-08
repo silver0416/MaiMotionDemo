@@ -130,7 +130,7 @@
   });
   const userHand = act((hand: Hand, whole?: boolean) => {
     if (current === null) {
-      player.say = '先在清單點一顆音符。';
+      player.say = '先在清單點一顆 Note。';
       return;
     }
     player.flash(hand === 'L' ? 'A' : 'D');
@@ -140,7 +140,7 @@
   });
   const userConfidence = act((value?: Confidence) => {
     if (!row) {
-      player.say = '先在清單點一顆音符。';
+      player.say = '先在清單點一顆 Note。';
       return;
     }
     if (value) setConfidence(value);
@@ -157,7 +157,7 @@
   const userClear = act(() => {
     if (!row) return;
     clear();
-    player.say = `清除 ${row.what} 的標註。`;
+    player.say = `清除 ${row.what} 的標注。`;
   });
   const userAuto = act((on: boolean) => {
     autoAdvance = on;
@@ -167,7 +167,7 @@
   const rowEl = (key: string) => listEl?.querySelector(`[data-row="${key}"]`);
 
   const player = new DemoPlayer({
-    intro: '逐顆標註：選一顆，按 A 或 D。',
+    intro: '逐顆標注：選一顆，按 A 或 D。',
     outro: '示範結束。換你試試：點清單或鍵帽，或在這裡按 A、D、S、N。',
     reset,
     steps: [
@@ -228,7 +228,7 @@
   const stepMark = (part: Part) => (row ? marks[ROWS.find((item) => item.num === row.num && item.part === part)?.key ?? '']?.hand : undefined);
 </script>
 
-<Stage label="逐顆標註的按鍵" {player} {onkey}>
+<Stage label="逐顆標注的按鍵" {player} {onkey}>
   <div class="annotate">
     <div class="col-main">
       <div class="editor">
@@ -246,7 +246,7 @@
               <span class="mono small">{formatClock(row.time)}</span>
               <span class="note-what">{row.what}</span>
             {:else}
-              <span class="small muted">在清單點選音符</span>
+              <span class="small muted">在清單點選 Note</span>
             {/if}
           </div>
           <button
@@ -328,7 +328,7 @@
         </label>
       </div>
 
-      <div class="list" role="listbox" aria-label="音符標註清單" bind:this={listEl}>
+      <div class="list" role="listbox" aria-label="Notes 標注清單" bind:this={listEl}>
         {#each ROWS as item, index (item.key)}
           {@const value = marks[item.key]}
           <button

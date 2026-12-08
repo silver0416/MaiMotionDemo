@@ -11,7 +11,7 @@
 //   download  文件站的 /download（headless Edge）。版本號來自本機建置的快照：發新版後這一頁要重拍。
 //   open      App 剛開啟的空白主畫面（畫面重用 search-home，只量三欄的位置）
 //   search    搜尋並載入示範的歌（SONGS.main）的 BASIC
-//   annotate  接續 search：切到「標註」分頁，一顆一顆標左右手（照面板上的模型建議按 A／D，不會出現「≠模型」）
+//   annotate  接續 search：切到「標注」分頁，一顆一顆標左右手（照面板上的模型建議按 A／D，不會出現「≠模型」）
 //   export    fresh（不接續 annotate）：先載入 SONGS.second、再載入 SONGS.main（清單新的在上，main 排第一筆），
 //             在 main 那一筆「⋯」→「選取」、再點 second，停在「匯出標記檔」之前（不開系統存檔視窗、不寫任何檔案）
 // --flow 沒給就全部重拍。只拍某幾個時，它們需要的前置流程（needs）會「只操作、不存檔」地先跑一次，
@@ -261,7 +261,7 @@ const FLOWS = {
     },
   },
 
-  // 第 4 頁〈開始標記〉：接續 search。右側「標註」→ 點第一顆 → 照模型建議按 A／D（標完自動跳下一步，左右手都要出現）→ 看進度數字。
+  // 第 4 頁〈開始標記〉：接續 search。右側「標注」→ 點第一顆 → 照模型建議按 A／D（標完自動跳下一步，左右手都要出現）→ 看進度數字。
   annotate: {
     target: 'app',
     needs: ['search'],
@@ -271,7 +271,7 @@ const FLOWS = {
       await c.move(640, 790);
       await sleep(300);
       await c.frame('start');
-      const tab = `[...document.querySelectorAll('.tabbar button')].find((b) => txt(b) === '標註')`;
+      const tab = `[...document.querySelectorAll('.tabbar button')].find((b) => txt(b) === '標注')`;
       const tabStep = { target: await c.rect(tab), focus: await c.rect(`document.querySelector('.tabbar')`) };
       await c.click(tab);
       // 清單的第 i 列（從 0 起算；一列是一步，Slide 的起點與滑行是兩列）。
@@ -341,7 +341,7 @@ const FLOWS = {
       pressed.forEach((p, i) => {
         c.step({ id: `key${i + 1}`, frame: i === 0 ? 'selected' : `key${i}`, after: `key${i + 1}`, key: p.key, focus: keyFocus });
       });
-      const counter = `document.querySelector('.side-column [title="已確認／全部音符"]')`;
+      const counter = `document.querySelector('.side-column [title="已確認／全部 Notes"]')`;
       c.log.progress = await c.evalJs(`txt(${counter})`);
       c.step({ id: 'progress', frame: prev, highlight: await c.rect(counter), focus: await c.rect(`${counter}.closest('header')`) });
     },
