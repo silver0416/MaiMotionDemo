@@ -3382,7 +3382,7 @@ struct Skipping {
 }
 
 /// 照標註略過時每一處的說明。
-pub const ANNOTATION_SKIPPED_MESSAGE: &str = "依標注的手順，模型在此時找不到能完成的動作；這幾顆的標記先擱著、照模型的手接下去，後面的標註照常求解。";
+pub const ANNOTATION_SKIPPED_MESSAGE: &str = "依標注的手順，模型在此時找不到能完成的動作；這幾顆的標記先擱著、照模型的手接下去，後面的標注照常求解。";
 
 /// 略過模式的退路：照標註走得下去的某一組裡，只違反標註的那些展開。
 struct Fork {

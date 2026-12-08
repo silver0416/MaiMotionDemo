@@ -16,7 +16,7 @@ MaiMotionDemo 是一款把 maimai 譜面變成「左右手動畫」的桌面程�
 
 這也是我們收集「玩家真實手順」的工具：你可以在同一個畫面上，把自己實際的打法一顆顆藉由標注記錄下來。
 
-<Shot src="/shots/app-annotate.webp" alt="MaiMotionDemo 的畫面：左邊是譜面紀錄，中間是盤面與時間軸，右邊是「標註」分頁" width={2000} height={1078} caption="程式的實際畫面：左邊是譜面紀錄，中間是盤面，右邊是正在標注左右手的「標注」分頁。" />
+<Shot src="/shots/app-annotate.webp" alt="MaiMotionDemo 的畫面：左邊是譜面紀錄，中間是盤面與時間軸，右邊是「標注」分頁" width={2000} height={1078} caption="程式的實際畫面：左邊是譜面紀錄，中間是盤面，右邊是正在標注左右手的「標注」分頁。" />
 
 <Features>
 <Feature icon="monitor">
