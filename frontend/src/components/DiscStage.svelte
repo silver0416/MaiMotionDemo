@@ -532,7 +532,7 @@
     const hand = tag ? `，指派 ${tag.text}` : '，此候選沒有指派資料';
     const place = note.touchArea ? `，${TOUCH_AREA_PLACE[note.touchArea] ?? ''}` : '';
     const fireworks = note.modifiers.fireworks ? '，判定時間有煙火' : '';
-    return `${noteCaption(note)}${place}，音符 ${note.id}，時間 ${formatClock(
+    return `${noteCaption(note)}${place}，Note ${note.id}，時間 ${formatClock(
       note.timeSeconds,
     )}${fireworks}${hand}。目前狀態 ${
       visual.phase === 'upcoming' ? '未到' : visual.phase === 'active' ? '進行中' : '已過'
@@ -569,7 +569,7 @@
     style={gameColors}
     viewBox={VIEW_BOX}
     preserveAspectRatio="xMidYMid meet"
-    aria-label="maimai 盤面：音符與左右手軌跡"
+    aria-label="maimai 盤面：Notes 與左右手軌跡"
   >
     <g transform={zoomTransform}>
       <!-- 盤面底圖：純向量繪製（DiscBoard），以校準的圓心與半徑為準，不再使用 maimai.png。 -->

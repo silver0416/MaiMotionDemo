@@ -667,7 +667,7 @@
             <p class="xsmall muted mono usage">
               <span>{videos.entries.length} 部・{formatBytes(videos.cache?.bytes ?? 0)}</span>
             </p>
-            <p class="field-hint help">刪除後標註裡的影片連結與對齊都會保留，需要時再下載一次即可。</p>
+            <p class="field-hint help">刪除後標注裡的影片連結與對齊都會保留，需要時再下載一次即可。</p>
             {#if confirming === 'videos'}
               <p class="field-error">再按一次「確定清除」才會刪除全部影片。</p>
             {/if}
@@ -769,8 +769,8 @@
             {/if}
           </p>
           <p class="field-hint help">
-            刪除已保存的分析結果、標註比對的暫存{session.desktop ? '，以及 simai Wiki、adxdls 的索引與譜面快取' : ''}。
-            譜面紀錄、標註、參數與顯示設定都會保留；下次開啟譜面時重新分析{session.desktop ? '，搜尋譜面網站時重新下載索引' : ''}。
+            刪除已保存的分析結果、標注比對的暫存{session.desktop ? '，以及 simai Wiki、adxdls 的索引與譜面快取' : ''}。
+            譜面紀錄、標注、參數與顯示設定都會保留；下次開啟譜面時重新分析{session.desktop ? '，搜尋譜面網站時重新下載索引' : ''}。
           </p>
         </div>
         <div class="data-actions">

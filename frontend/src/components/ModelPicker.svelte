@@ -110,7 +110,7 @@
   function spokenOf(option: Option, info: Rate | null): string {
     if (!info) return option.spoken;
     const rateWords = info.percent === null ? '沒有可比對的步驟' : `暫存吻合 ${info.percent}%`;
-    return `${option.spoken}，${rateWords}${info.outdated ? '，標註之後改過' : ''}`;
+    return `${option.spoken}，${rateWords}${info.outdated ? '，標注之後改過' : ''}`;
   }
 
   /** 選單和 anchor 左緣對齊、同寬；下方放不下且上方比較寬時改開在上方，再放不下就捲動。 */

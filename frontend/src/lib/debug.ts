@@ -200,8 +200,8 @@ export function versionInfoLines(input: VersionInfoInput): string[] {
 /** 比對頁三種「走不下去」提示的標題：畫面與比對回報共用，兩邊字一樣。 */
 export const COMPARE_ALERT_TITLE = {
   modelSkipped: (count: number) => `有 ${count} 處模型走不下去，那幾顆沒有比對`,
-  skipped: (count: number) => `有 ${count} 處照標註走不下去，已先略過`,
-  infeasible: '模型照標註走不下去',
+  skipped: (count: number) => `有 ${count} 處照標注走不下去，已先略過`,
+  infeasible: '模型照標注走不下去',
 } as const;
 
 /** 比對頁清單上的一處（照標註略過或模型略過）：文字照畫面上的清單。 */

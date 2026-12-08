@@ -184,7 +184,7 @@
 
     <div class="block stack-sm">
       <fieldset class="modes">
-        <legend class="field-label">已有紀錄、同一顆音符手順不同時</legend>
+        <legend class="field-label">已有紀錄、同一顆 Note 手順不同時</legend>
         <label class="check">
           <input type="radio" name="bundle-import-mode" value="fill" bind:group={mode} />
           <span>保留我的，只補我還沒標的</span>

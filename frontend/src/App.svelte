@@ -43,10 +43,10 @@
 
   const TABS: { id: Tab; label: string; icon: IconName }[] = [
     { id: 'solution', label: '方案', icon: 'compare' },
-    { id: 'note', label: '音符', icon: 'circle-dot' },
+    { id: 'note', label: '逐項', icon: 'circle-dot' },
     { id: 'config', label: '參數', icon: 'sliders' },
     { id: 'view', label: '顯示', icon: 'eye' },
-    { id: 'annotate', label: '標註', icon: 'hand' },
+    { id: 'annotate', label: '標注', icon: 'hand' },
   ];
 
   const LEFT_DEFAULT = 248;

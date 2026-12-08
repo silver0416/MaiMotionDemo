@@ -141,7 +141,7 @@ export function parseImport(input: string): ParsedImport {
     };
   }
   if (data.version !== BUNDLE_VERSION) {
-    return { ok: false, error: `整包標註檔版本 ${String(data.version)} 不支援，本版只讀第 ${BUNDLE_VERSION} 版。` };
+    return { ok: false, error: `整包標注檔版本 ${String(data.version)} 不支援，本版只讀第 ${BUNDLE_VERSION} 版。` };
   }
   const items: ParsedItem[] = [];
   const errors: string[] = [];
@@ -160,7 +160,7 @@ export function parseImport(input: string): ParsedImport {
         return typeof tag.name === 'string' && tag.name ? [{ name: tag.name, color: text(tag.color) }] : [];
       })
     : [];
-  if (items.length === 0 && errors.length === 0) return { ok: false, error: '整包標註檔裡沒有任何譜面。' };
+  if (items.length === 0 && errors.length === 0) return { ok: false, error: '整包標注檔裡沒有任何譜面。' };
   return { ok: true, kind: 'bundle', items, tags, errors };
 }
 

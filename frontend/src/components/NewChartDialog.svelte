@@ -256,7 +256,7 @@
       importError = { text: result.text, source: text };
       return;
     }
-    toasts.show({ id: 'annotation-import', tone: 'ok', title: '已匯入標註檔', body: result.text });
+    toasts.show({ id: 'annotation-import', tone: 'ok', title: '已匯入標注檔', body: result.text });
     draft = '';
     name = '';
     rejected = null;
@@ -416,7 +416,7 @@
         onkeydown={onKeydown}
         placeholder={draftHeading || '留空時使用譜面開頭'}
       />
-      <label class="field-label name-gap" for="new-chart-source">simai 原文、maidata.txt 或標註檔</label>
+      <label class="field-label name-gap" for="new-chart-source">simai 原文、maidata.txt 或標注檔</label>
       <textarea
         id="new-chart-source"
         class="textarea source"
@@ -437,13 +437,13 @@
         {#if !annotationFile.ok}
           <p class="field-error">{annotationFile.error}</p>
         {:else if mode === 'edit'}
-          <p class="field-error">這是真人手順標註檔，不能當成原文儲存。請關閉後用「新增譜面」匯入。</p>
+          <p class="field-error">這是真人手順標注檔，不能當成原文儲存。請關閉後用「新增譜面」匯入。</p>
         {:else}
           <p class="field-hint">
-            偵測到真人手順標註檔「{annotationFile.file.title || '未命名'}」：{annotationFile.file.notes.length} 顆標註{annotationFile
+            偵測到真人手順標注檔「{annotationFile.file.title || '未命名'}」：{annotationFile.file.notes.length} 顆標注{annotationFile
               .file.video
               ? '，含對照影片'
-              : ''}。<span class="help">會用檔案附的原譜新增紀錄並匯入標註；已經有同一份原譜的紀錄時直接合併進去，你已標的保留不動。</span>
+              : ''}。<span class="help">會用檔案附的原譜新增紀錄並匯入標注；已經有同一份原譜的紀錄時直接合併進去，你已標的保留不動。</span>
           </p>
         {/if}
         {#if importError && importError.source === draft}
@@ -557,7 +557,7 @@
         {analyzing ? '分析中' : sourceChanged ? '重新分析並儲存' : '儲存'}
       {:else}
         <Icon name={analyzing ? 'loader' : bundlePaste ? 'upload' : importing ? 'file-text' : 'zap'} spin={analyzing} />
-        {analyzing ? '分析中' : bundlePaste ? '匯入標記檔' : importing ? '新增並匯入標註' : '生成並新增'}
+        {analyzing ? '分析中' : bundlePaste ? '匯入標記檔' : importing ? '新增並匯入標注' : '生成並新增'}
       {/if}
     </button>
   </footer>

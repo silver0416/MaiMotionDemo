@@ -112,14 +112,14 @@
 <div class="stack">
   <section class="section">
     <div class="section-title">
-      <span>音符</span>
+      <span>Note</span>
       {#if session.notes.length > 0}
         <button
           class="linkish xsmall"
-          title="選取播放時間最接近的音符（不改變播放時間）"
+          title="選取播放時間最接近的 Note（不改變播放時間）"
           onclick={selectNearest}
         >
-          <Icon name="crosshair" size={12} />目前時間音符{nearestNote ? `：${nearestNote.id}` : ''}
+          <Icon name="crosshair" size={12} />目前位置{nearestNote ? `：${nearestNote.id}` : ''}
         </button>
       {/if}
       {#if note}
@@ -128,7 +128,7 @@
     </div>
 
     {#if session.notes.length === 0}
-      <p class="small muted">這個結果沒有譜面音符。</p>
+      <p class="small muted">這個結果沒有譜面 Notes。</p>
     {:else}
       <VirtualList
         class="note-list"
@@ -136,7 +136,7 @@
         heightOf={(item) => (rowFlags(item).length > 0 ? ROW_FLAGS_HEIGHT : ROW_HEIGHT)}
         keyOf={(item) => item.id}
         {focusIndex}
-        label="音符清單"
+        label="Notes 清單"
       >
         {#snippet row(item: Note, _index: number, style: string)}
           {@const flags = rowFlags(item)}
@@ -234,7 +234,7 @@
       {/if}
       {#if assignments.length === 0}
         {#if skippedHere.length === 0}
-          <p class="small muted">這個候選沒有此音符的指派資料。</p>
+          <p class="small muted">這個候選沒有此 Note 的指派資料。</p>
         {/if}
       {:else}
         <table class="table">
@@ -301,7 +301,7 @@
           </dd>
           <dt>覆蓋落點</dt>
           <dd>{coveredTargets(palm, session.noteById).join('・')}</dd>
-          <dt>覆蓋音符</dt>
+          <dt>覆蓋 Touch</dt>
           <dd>{palm.coveredNoteIds.join('、')}</dd>
           <dt>覆蓋區間</dt>
           <dd>{formatClock(palm.startSeconds)} – {formatClock(palm.endSeconds)}</dd>
@@ -335,7 +335,7 @@
           <thead>
             <tr>
               <th>候選</th>
-              <th>這顆音符</th>
+              <th>這顆 Note</th>
               <th>效率／姿態／負荷</th>
             </tr>
           </thead>
@@ -360,7 +360,7 @@
     {/if}
   {:else}
     <section class="section">
-      <p class="small muted">在盤面或清單選一顆音符。</p>
+      <p class="small muted">在盤面或清單選一顆 Note。</p>
     </section>
   {/if}
 </div>

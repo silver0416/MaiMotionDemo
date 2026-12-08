@@ -210,7 +210,7 @@
     if (!active || !from || !to) return;
     const before = annotation.setBranchRange(active.id, from.time, to.time);
     if (!before) {
-      toasts.show({ id: 'branch-range', tone: 'error', title: '範圍內沒有音符', body: '分支至少要包含一顆音符。' });
+      toasts.show({ id: 'branch-range', tone: 'error', title: '範圍內沒有 Note', body: '分支至少要包含一顆 Note。' });
       return;
     }
     undoable('branch-range', '已調整範圍', before, '新涵蓋的步驟沿用上一層的手順，移出範圍的手順已刪除。');
@@ -244,7 +244,7 @@
 <section class="section stack-sm">
   <p class="small muted help">
     同一段有不同打法時，從某條線拉出一條分支；分支只管那一段，結束後併入某條線（可以和分出的線不同），也可以從分支再分出分支。
-    點路線圖上的站或灰色的線，那一段就改走那條線；不同段落可以各走各的分支。逐顆標註與進度照目前的路線。
+    點路線圖上的站或灰色的線，那一段就改走那條線；不同段落可以各走各的分支。逐顆標注與進度照目前的路線。
   </p>
 
   <div class="map" role="list" aria-label="打法路線圖">
@@ -272,7 +272,7 @@
     {/each}
   </div>
   {#if branches.length === 0}
-    <p class="xsmall muted">目前只有主線。<span class="help">在下方選起點和終點建立第一條分支，或在「逐顆標註」清單上按右鍵標記。</span></p>
+    <p class="xsmall muted">目前只有主線。<span class="help">在下方選起點和終點建立第一條分支，或在「逐顆標注」清單上按右鍵標記。</span></p>
   {/if}
 </section>
 
@@ -403,7 +403,7 @@
   <p class="xsmall muted" class:help={createCount === 0}>
     {createCount > 0
       ? `共 ${createCount} 步，從${annotation.lineName(annotation.pendingFromLine)}分出、併入${annotation.lineName(intoLine)}，並複製這段現在的手順當起點。`
-      : '在清單選一步後按「取目前」（「↳64」是第 64 顆 Slide 的滑行）；也可以在「逐顆標註」清單按右鍵標記起點與終點。從標起點時的路線分出、併入目前路線在終點走的線。'}
+      : '在清單選一步後按「取目前」（「↳64」是第 64 顆 Slide 的滑行）；也可以在「逐顆標注」清單按右鍵標記起點與終點。從標起點時的路線分出、併入目前路線在終點走的線。'}
   </p>
   <div class="row">
     <button class="btn btn--primary" disabled={createCount === 0 || !records.activeId} onclick={create}>

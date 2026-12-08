@@ -469,7 +469,7 @@ export const SUPPORT_NOTES: { title: string; body: string }[] = [
   { title: 'Slide 長度', body: '[4:1] [#1.5] [160#8:1] [等待##移動]' },
   { title: 'Slide 組合', body: '連續 1-3-5[4:1]、接續 1-3[4:1]-5[4:1]、同頭 *、無頭 ? !' },
   { title: '檔案', body: '可直接貼 maidata.txt，自動取難度最高的 &inote_n' },
-  { title: '上限', body: '10000 個音符、3600 秒；超出計算預算會回報 search_limit' },
+  { title: '上限', body: '10000 個 Notes、3600 秒；超出計算預算會回報 search_limit' },
 ];
 
 export interface ConfigIssue {

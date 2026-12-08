@@ -61,7 +61,7 @@
 
   type View = 'label' | 'branch' | 'memo' | 'share' | 'compare';
   const VIEWS: { id: View; label: string }[] = [
-    { id: 'label', label: '逐顆標註' },
+    { id: 'label', label: '逐顆標注' },
     { id: 'branch', label: '打法' },
     { id: 'memo', label: '備註' },
     { id: 'share', label: '分享' },
@@ -777,7 +777,7 @@
     return annotation.counts();
   });
   const CLEAR_TEXT: Record<ClearScope, { button: string; ask: (c: { hands: number; memos: number; branches: number }) => string }> = {
-    hands: { button: '清除所有手順標註', ask: (c) => `清除 ${c.hands} 顆的手順？備註會保留。` },
+    hands: { button: '清除所有手順標注', ask: (c) => `清除 ${c.hands} 顆的手順？備註會保留。` },
     memos: { button: '清除所有備註', ask: (c) => `清除 ${c.memos} 則備註？手順會保留。` },
     all: {
       button: '全部清除',
@@ -799,7 +799,7 @@
     toasts.show({
       id: 'annotation-clear',
       tone: 'ok',
-      title: scope === 'hands' ? '已清除手順標註' : scope === 'memos' ? '已清除備註' : '已全部清除',
+      title: scope === 'hands' ? '已清除手順標注' : scope === 'memos' ? '已清除備註' : '已全部清除',
       body: '按「復原」可以還原。',
       action: { label: '復原', run: () => annotation.restore(before) },
     });
@@ -819,7 +819,7 @@
     toasts.show({
       id: 'annotation-copy',
       tone: ok ? 'ok' : 'error',
-      title: ok ? '已複製標註' : '無法寫入剪貼簿',
+      title: ok ? '已複製標注' : '無法寫入剪貼簿',
       body: ok ? `${stats.done} 顆已確認，連同原譜一起，可以直接貼給其他人。` : '請改用匯出檔案。',
     });
   }
@@ -829,7 +829,7 @@
     if (!text) return;
     try {
       const path = await saveExport(text, fileName(annotation.draft.title));
-      if (path) showSaved('annotation-save', '已匯出標註檔', path);
+      if (path) showSaved('annotation-save', '已匯出標注檔', path);
     } catch (error) {
       toasts.show({ id: 'annotation-save', tone: 'error', title: '匯出失敗', body: String(error) });
     }
@@ -878,7 +878,7 @@
   const compareStatus = $derived.by(() => {
     if (compareBusy) return evaluation ? `先顯示暫存的結果，${compareBusy}…` : `${compareBusy}…`;
     if (evaluation && annotation.evaluationOutdated) {
-      return '標註在這次比對之後改過，這是之前的結果；按「重新比對」更新。';
+      return '標注在這次比對之後改過，這是之前的結果；按「重新比對」更新。';
     }
     return '';
   });
@@ -1035,11 +1035,11 @@
     toasts.show({
       id: 'human-view',
       tone: 'info',
-      title: '盤面顯示：照真人標註的打法',
+      title: '盤面顯示：照真人標注的打法',
       body:
         skipped.length > 0
-          ? '這是依標註手順求出的動作，不是模型候選；略過的幾處照模型的手。'
-          : '這是依標註手順求出的動作，不是模型候選。',
+          ? '這是依標注手順求出的動作，不是模型候選；略過的幾處照模型的手。'
+          : '這是依標注手順求出的動作，不是模型候選。',
       sticky: true,
       action: {
         label: '回到模型方案',
@@ -1055,24 +1055,24 @@
 <div class="annotate" bind:clientHeight={panelHeight}>
   <header class="head" bind:offsetHeight={headHeight}>
     <div class="row">
-      <h2 class="title">真人手順標註</h2>
+      <h2 class="title">真人手順標注</h2>
       <span class="spacer"></span>
-      <span class="small muted mono" title="已確認／全部音符">{stats.done}／{stats.total}</span>
+      <span class="small muted mono" title="已確認／全部 Notes">{stats.done}／{stats.total}</span>
       <button
         class="btn"
         onclick={() => void videoSync.open()}
-        title={annotation.draft.video ? `對照影片：${annotation.draft.video.title}` : '開啟影片視窗，對照真人手元影片標註'}
+        title={annotation.draft.video ? `對照影片：${annotation.draft.video.title}` : '開啟影片視窗，對照真人手元影片標注'}
       >
         <Icon name="video" size={14} />影片同步
       </button>
     </div>
-    <div class="bar-track" role="progressbar" aria-label="標註進度" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}>
+    <div class="bar-track" role="progressbar" aria-label="標注進度" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}>
       <div class="bar-fill" style={`width:${percent}%`}></div>
     </div>
     {#if stats.prefilled > 0}
       <p class="xsmall muted">另有 {stats.prefilled} 顆還有模型預填，確認後才算真人資料。</p>
     {/if}
-    <div class="views seg seg--soft" role="group" aria-label="標註面板" use:segmented>
+    <div class="views seg seg--soft" role="group" aria-label="標注面板" use:segmented>
       {#each VIEWS as item (item.id)}
         <button class="view seg-btn" aria-pressed={view === item.id} onclick={() => (view = item.id)}>{item.label}</button>
       {/each}
@@ -1081,24 +1081,24 @@
 
   {#if !session.chart}
     <div class="section">
-      <p class="small muted">先在左側開啟或新增譜面並完成分析，才能開始標註。<span class="help">也可以到「分享」匯入別人給的標註檔，會連同原譜一起建立紀錄。</span></p>
+      <p class="small muted">先在左側開啟或新增譜面並完成分析，才能開始標注。<span class="help">也可以到「分享」匯入別人給的標注檔，會連同原譜一起建立紀錄。</span></p>
     </div>
   {:else if !annotation.keysReady}
     <div class="section stack-sm">
-      <p class="small">這份分析來自舊版核心，缺少音符定位鍵，無法對應標註。</p>
+      <p class="small">這份分析來自舊版核心，缺少 Note 定位鍵，無法對應標注。</p>
       <button class="btn" onclick={() => void session.analyze()}>
         <Icon name="refresh-cw" size={14} />重新生成
       </button>
     </div>
   {:else if !records.activeId}
     <div class="section">
-      <p class="small muted"><span class="help">標註會存在譜面紀錄裡。</span>請先從左側清單開啟一筆紀錄。</p>
+      <p class="small muted"><span class="help">標注會存在譜面紀錄裡。</span>請先從左側清單開啟一筆紀錄。</p>
     </div>
   {/if}
 
   {#if view === 'label' && session.chart && annotation.keysReady}
     <div class="upper scroll">
-      <section class="section editor" aria-label="目前音符">
+      <section class="section editor" aria-label="目前 Note">
         {#if hasBranches && note}
           <div class="route">
             <span class="field-label">這一步的打法</span>
@@ -1250,7 +1250,7 @@
             <button class="btn btn--ghost" onclick={() => note && annotation.clear(note)} disabled={!mark}>清除這顆</button>
           </div>
         {:else}
-          <p class="small muted">在盤面或下方清單點選音符<span class="help">，或按 N 跳到下一顆還沒確認的音符</span>。</p>
+          <p class="small muted">在盤面或下方清單點選 Note<span class="help">，或按 N 跳到下一顆還沒確認的 Note</span>。</p>
         {/if}
         <p class="xsmall muted keys help">
           <kbd>A</kbd> 左手　<kbd>D</kbd> 右手（Slide 起點與滑行分兩步）　<kbd>Shift</kbd>+<kbd>A</kbd>/<kbd>D</kbd> 整顆同一手　<kbd>S</kbd> 這一步的信心　<kbd>Enter</kbd> 確認這一步的預填　<kbd>Del</kbd> 清除　<kbd>N</kbd> 下一步未確認<br />
@@ -1289,7 +1289,7 @@
             title={!session.desktop
               ? '瀏覽器預覽沒有 Rust 核心，請改用桌面版'
               : annotation.groupsAvailable
-                ? '依手的動作切一份分組草稿：手跳得遠的地方切開、接 Hold 的那顆跟著 Hold。已經在分組裡的音符不動'
+                ? '依手的動作切一份分組草稿：手跳得遠的地方切開、接 Hold 的那顆跟著 Hold。已經在分組裡的 Notes 不動'
                 : '目前的結果不是這筆紀錄的原文，無法分組'}
           >
             <Icon name="brackets" size={14} />自動預填分組
@@ -1309,7 +1309,7 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="lower" style={`height:${shownList}px`} onkeydown={onListKeydown}>
       <ResizeHandle
-        label="調整標註清單高度"
+        label="調整標注清單高度"
         side="top"
         value={shownList}
         min={LIST_MIN}
@@ -1343,7 +1343,7 @@
               class="btn pick-action"
               disabled={!annotation.groupsAvailable || pickedNotes < 2}
               onclick={groupPicked}
-              title={annotation.groupsAvailable ? '選到的音符建成一組（可以不相連，至少兩顆）' : '目前的結果不是這筆紀錄的原文，無法分組'}
+              title={annotation.groupsAvailable ? '選到的 Notes 建成一組（可以不相連，至少兩顆）' : '目前的結果不是這筆紀錄的原文，無法分組'}
             >
               <Icon name="brackets" size={14} />分組
             </button>
@@ -1413,7 +1413,7 @@
         keyOf={(row) => row.step.key}
         {focusIndex}
         focusToken={`${annotation.recordId}|${annotation.filter}`}
-        label="音符標註清單"
+        label="Notes 標注清單"
       >
         {#snippet row(row: RowView, _index: number, style: string)}
           {@const step = row.step}
@@ -1508,7 +1508,7 @@
         <span class="field-label">你的名字</span>
         <input class="input" value={annotation.annotator} placeholder="協作時用來區分是誰標的" onchange={(event) => annotation.setAnnotator(event.currentTarget.value)} />
         <span class="field-hint" class:help={annotation.draft.annotators.length === 0}>
-          <span class="help">記在每一顆的標註上。</span>{annotation.draft.annotators.length > 0 ? `這份標註的參與者：${annotation.draft.annotators.join('、')}` : ''}
+          <span class="help">記在每一顆的標注上。</span>{annotation.draft.annotators.length > 0 ? `這份標注的參與者：${annotation.draft.annotators.join('、')}` : ''}
         </span>
       </label>
       <label class="field">
@@ -1549,11 +1549,11 @@
     <section class="section stack-sm" aria-label="分組">
       <div class="section-title">分組</div>
       <p class="xsmall muted help">
-        看譜時覺得「這幾顆是一組」就標起來：在「逐顆標註」清單選這組的第一顆按 <kbd>G</kbd>（或右鍵「從這顆開始分組」），
-        再選最後一顆按一次。之後可以在清單按右鍵把單顆移出或加入。名稱可以不填；分組會跟著標註一起匯出，用來研究人怎麼拆解譜面，目前不影響模型。
+        看譜時覺得「這幾顆是一組」就標起來：在「逐顆標注」清單選這組的第一顆按 <kbd>G</kbd>（或右鍵「從這顆開始分組」），
+        再選最後一顆按一次。之後可以在清單按右鍵把單顆移出或加入。名稱可以不填；分組會跟著標注一起匯出，用來研究人怎麼拆解譜面，目前不影響模型。
       </p>
       <p class="xsmall muted help">
-        「逐顆標註」的「自動預填分組」可以先切一份草稿；標「預填」的組要確認、改名或增減音符後才算你的分組。
+        「逐顆標注」的「自動預填分組」可以先切一份草稿；標「預填」的組要確認、改名或增減 Notes 後才算你的分組。
       </p>
       {#each annotation.groupList as item (item.index)}
         {@const name = annotation.groupName(item.index)}
@@ -1561,7 +1561,7 @@
           <button class="linkish mono small" onclick={() => playGroup(item.index)} title="循環播放這組">
             {item.notes.length > 0
               ? `第 ${annotation.noteNumber(item.notes[0])}–${annotation.noteNumber(item.notes[item.notes.length - 1])} 顆`
-              : '找不到音符'}
+              : '找不到 Note'}
           </button>
           <span class="xsmall muted" style="white-space: nowrap">{item.notes.length} 顆</span>
           {#if item.group.prefilled}<span class="badge badge--quiet">預填</span>{/if}
@@ -1590,7 +1590,7 @@
   {#if view === 'memo'}
     <section class="section stack-sm" aria-label="一次清除">
       <div class="section-title">一次清除</div>
-      <p class="xsmall muted help">只影響目前這份譜面的標註。清除後可在提示上按「復原」。</p>
+      <p class="xsmall muted help">只影響目前這份譜面的標注。清除後可在提示上按「復原」。</p>
       {#if confirmingClear}
         <div class="clear-confirm alert alert--warn" role="alertdialog" aria-label="確認清除">
           <p class="small">{CLEAR_TEXT[confirmingClear].ask(counts)}</p>
@@ -1621,11 +1621,11 @@
 
   {#if view === 'share'}
     <section class="section stack-sm">
-      <div class="section-title">分享這份標註</div>
-      <p class="small muted help">標註連同原譜一起轉成標註檔（maimotion-hand-annotation），每顆音符一行。複製後可以直接貼給其他人，對方匯入就能合併。</p>
+      <div class="section-title">分享這份標注</div>
+      <p class="small muted help">標注連同原譜一起轉成標注檔（maimotion-hand-annotation），每顆 Note 一行。複製後可以直接貼給其他人，對方匯入就能合併。</p>
       <div class="row row-wrap">
         <button class="btn btn--primary" disabled={!annotation.keysReady || !session.chart} onclick={copyAll}>
-          <Icon name="copy" size={14} />複製標註
+          <Icon name="copy" size={14} />複製標注
         </button>
         <button class="btn" disabled={!annotation.keysReady || !session.chart} onclick={download}>
           <Icon name="download" size={14} />匯出檔案
@@ -1633,8 +1633,8 @@
       </div>
     </section>
     <section class="section stack-sm">
-      <div class="section-title">匯入別人的標註</div>
-      <textarea class="textarea" rows="5" placeholder="貼上標註檔內容" bind:value={importText}></textarea>
+      <div class="section-title">匯入別人的標注</div>
+      <textarea class="textarea" rows="5" placeholder="貼上標注檔內容" bind:value={importText}></textarea>
       <div class="row row-wrap">
         <button class="btn" onclick={() => fileInput?.click()}>
           <Icon name="upload" size={14} />開啟檔案
@@ -1642,7 +1642,7 @@
         <input class="sr-only" type="file" accept=".json,application/json" bind:this={fileInput} onchange={pickFile} tabindex="-1" />
       </div>
       <fieldset class="modes">
-        <legend class="field-label">同一顆音符手順不同時</legend>
+        <legend class="field-label">同一顆 Note 手順不同時</legend>
         <label class="check">
           <input type="radio" name="import-mode" value="fill" bind:group={importMode} />
           <span>保留我的，只補我還沒標的</span>
@@ -1665,7 +1665,7 @@
   {#if view === 'compare'}
     <section class="section stack-sm">
       <div class="section-title">和模型比對</div>
-      <p class="small muted help">選一個模型，其餘照「參數」分頁的設定，分別求出模型最佳解與「照你的標註打」的最佳解。只用已確認的步驟：「確定」比手是否相同，「皆可」兩隻手都算吻合，「不確定」不列入（Slide 的起點與滑行分開看）。</p>
+      <p class="small muted help">選一個模型，其餘照「參數」分頁的設定，分別求出模型最佳解與「照你的標注打」的最佳解。只用已確認的步驟：「確定」比手是否相同，「皆可」兩隻手都算吻合，「不確定」不列入（Slide 的起點與滑行分開看）。</p>
       {#if hasBranches}
         <p class="small help">有打法分支時，每一段的各種打法都會和模型比，每段挑一種，結果採用整首吻合率最高的組合。</p>
       {/if}
@@ -1685,7 +1685,7 @@
       {#if !session.desktop}
         <p class="xsmall muted">瀏覽器預覽沒有 Rust 核心，比對只能在桌面版執行。</p>
       {:else if stats.done === 0}
-        <p class="xsmall muted">還沒有確認過的標註。</p>
+        <p class="xsmall muted">還沒有確認過的標注。</p>
       {/if}
       {#if annotation.evaluationError}
         <div class="alert alert--error" role="alert">{annotation.evaluationError}</div>
@@ -1705,12 +1705,12 @@
             </dd>
           {/if}
           <dt>參與比對</dt>
-          <dd>{evaluation.matched} 顆{evaluation.unmatchedKeys.length > 0 ? `（${evaluation.unmatchedKeys.length} 顆對不上音符）` : ''}</dd>
+          <dd>{evaluation.matched} 顆{evaluation.unmatchedKeys.length > 0 ? `（${evaluation.unmatchedKeys.length} 顆對不上 Note）` : ''}</dd>
           <dt>吻合</dt>
           <dd>{agreement === null ? '—' : `${evaluation.agreed}／${evaluation.compared}（${agreement}%）`}</dd>
           <dt>模型分數</dt>
           <dd>{evaluation.model ? evaluation.model.cost.toFixed(3) : '—'}</dd>
-          <dt>照標註</dt>
+          <dt>照標注</dt>
           <dd>
             {#if evaluation.human}
               {evaluation.human.cost.toFixed(3)}{skipped.length > 0 ? `（略過 ${skipped.length} 處）` : ''}
@@ -1723,17 +1723,17 @@
             <dd>{gap >= 0 ? '+' : ''}{gap.toFixed(3)}</dd>
           {/if}
         </dl>
-        <p class="xsmall muted help">分數越低越好。差距越小，代表目前參數越認同真人的打法；若照標註反而更低，是搜尋沒找到真人打法。</p>
+        <p class="xsmall muted help">分數越低越好。差距越小，代表目前參數越認同真人的打法；若照標注反而更低，是搜尋沒找到真人打法。</p>
         {#if modelSkipped.length > 0}
           <div class="alert alert--warn" role="status">
             <div class="alert-title">{COMPARE_ALERT_TITLE.modelSkipped(modelSkipped.length)}</div>
-            <p class="help">模型本身做不到的音符先略過，照標註求解時也一起略過，兩邊才是同一份譜面；那幾顆的標記不列入吻合，位置列在下方。</p>
+            <p class="help">模型本身做不到的 Notes 先略過，照標注求解時也一起略過，兩邊才是同一份譜面；那幾顆的標記不列入吻合，位置列在下方。</p>
           </div>
         {/if}
         {#if skipped.length > 0 && evaluation.humanSolution}
           <div class="alert alert--warn" role="status">
             <div class="alert-title">{COMPARE_ALERT_TITLE.skipped(skipped.length)}</div>
-            <p class="help">那幾顆的標記先擱著、照模型的手接下去，後面的標註照常求解，位置列在下方。照標註的分數因此只供參考。</p>
+            <p class="help">那幾顆的標記先擱著、照模型的手接下去，後面的標注照常求解，位置列在下方。照標注的分數因此只供參考。</p>
           </div>
         {/if}
         {#if infeasible}
@@ -1751,14 +1751,14 @@
           <div class="row row-wrap">
             {#if evaluation.humanSolution}
               <button class="btn" onclick={toggleHumanView} aria-pressed={showingHuman}>
-                <Icon name="eye" size={14} />{showingHuman ? '回到模型方案' : '在盤面看照標註的打法'}
+                <Icon name="eye" size={14} />{showingHuman ? '回到模型方案' : '在盤面看照標注的打法'}
               </button>
             {/if}
             {#if compareAlerts.length > 0}
               <CopyDebugButton
                 report={compareReport}
                 iconSize={14}
-                title="包含版本、比對結果、參數與完整標註檔，可直接貼給開發者"
+                title="包含版本、比對結果、參數與完整標注檔，可直接貼給開發者"
               />
             {/if}
           </div>
@@ -1788,7 +1788,7 @@
       {/if}
       {#if skipped.length > 0}
         <section class="section stack-sm">
-          <div class="section-title">照標註略過的地方（{skipped.length}）</div>
+          <div class="section-title">照標注略過的地方（{skipped.length}）</div>
           <div class="divergences">
             {#each skipped as item, index (index)}
               {@const info = skippedNotes(item.noteIds)}

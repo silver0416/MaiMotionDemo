@@ -119,7 +119,7 @@ export interface Step {
 /** 標註檔附的原譜和它記錄的雜湊不符時回傳錯誤訊息；沒問題回傳 null。 */
 export async function checkSource(file: HandAnnotation): Promise<string | null> {
   if (!file.chart.sha256 || file.chart.sha256 === (await hashText(file.chart.source))) return null;
-  return '標註檔裡的原譜被改過（雜湊不符），為避免對錯音符已停止匯入。';
+  return '標注檔裡的原譜被改過（雜湊不符），為避免對錯 Notes 已停止匯入。';
 }
 
 /** 這一步是否已有人確認（不是預填）。 */
@@ -414,7 +414,7 @@ export class AnnotationStore {
   /** 範圍的文字，例如「第 ↳64–67 顆」。 */
   rangeText(from: number, to: number): string {
     const steps = this.stepsIn(from, to);
-    if (steps.length === 0) return '沒有音符';
+    if (steps.length === 0) return '沒有 Note';
     const first = this.stepRef(steps[0]);
     const last = this.stepRef(steps[steps.length - 1]);
     return first === last ? `第 ${first} 顆` : `第 ${first}–${last} 顆`;
@@ -1418,7 +1418,7 @@ export class AnnotationStore {
     if (!group) return '';
     if (group.label) return group.label;
     const notes = this.groupNotes(group);
-    if (notes.length === 0) return '分組（找不到音符）';
+    if (notes.length === 0) return '分組（找不到 Note）';
     return `第 ${this.noteNumber(notes[0])}–${this.noteNumber(notes[notes.length - 1])} 顆`;
   }
 

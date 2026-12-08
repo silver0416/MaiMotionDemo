@@ -249,7 +249,7 @@
         <div class="alert alert--warn" role="status">
           <div class="alert-title">有 {skippedAt.length} 處模型走不下去，先略過</div>
           <p class="help">
-            那幾顆模型做不到（手被佔用、來不及移動等），先不指派手，其餘音符照常求解；這不代表人類打不出來。
+            那幾顆模型做不到（手被佔用、來不及移動等），先不指派手，其餘 Notes 照常求解；這不代表人類打不出來。
             用模型預填與比對時，這幾顆也會跳過。
           </p>
         </div>
@@ -301,7 +301,7 @@
           <thead>
             <tr>
               <th style="width: 30%">分工</th>
-              <th>接觸音符</th>
+              <th>接觸 Notes</th>
               {#if stats.palmMoveTotal > 0}
                 <th>一掌覆蓋</th>
               {/if}
@@ -337,10 +337,10 @@
             : ''}
         </p>
         <p class="field-hint help" style="margin-top: var(--space-2)">
-          「接觸音符」計 Tap、Hold、Touch、Touch Hold 與 Slide 起點（無起點的 ? ! 不算）；
-          同一顆音符中途換手時兩手各算一次，各欄不能相加。
+          「接觸 Notes」計 Tap、Hold、Touch、Touch Hold 與 Slide 起點（無起點的 ? ! 不算）；
+          同一顆 Note 中途換手時兩手各算一次，各欄不能相加。
           {#if stats.palmMoveTotal > 0}
-            「一掌覆蓋」是同一隻手掌一次蓋住的 Touch 顆數與動作次數，這幾顆已計入該手的接觸音符，
+            「一掌覆蓋」是同一隻手掌一次蓋住的 Touch 顆數與動作次數，這幾顆已計入該手的接觸 Notes，
             不是多隻手分別觸碰。
           {/if}
           評分與覆蓋都是本 Demo 的啟發式規則，不是官方判定或人體模型。
@@ -422,7 +422,7 @@
           <table class="table">
             <thead>
               <tr>
-                <th>音符</th>
+                <th>Note</th>
                 <th>方向</th>
                 <th>區間</th>
                 <th></th>
@@ -443,7 +443,7 @@
                   </td>
                   <td class="mono xsmall">
                     {handover.swap
-                      ? `${formatClock(handover.startSeconds)} 碰頭互換`
+                      ? `${formatClock(handover.startSeconds)} 兩手互換`
                       : `${formatClock(handover.startSeconds)} – ${formatClock(handover.endSeconds)}`}
                   </td>
                   <td>
@@ -565,7 +565,7 @@
               <dd>{solution.configSnapshot.slideShortcut ? '依判定區抄近' : '沿星星畫完'}</dd>
               <dt>Hold</dt>
               <dd>{solution.configSnapshot.holdEarlyRelease === false ? '按到結尾' : '可提早放手'}</dd>
-              <dt>快速階梯</dt>
+              <dt>快速刷鍵</dt>
               <dd>{solution.configSnapshot.stairFlow ? '一隻手刷完' : '關閉'}</dd>
             <dt>搜尋寬度</dt>
             <dd>{solution.configSnapshot.beamWidth}</dd>

@@ -147,7 +147,7 @@
         onkeydown={onKeydown}
       ></textarea>
       <span class="field-hint help">
-        和右側「標註 → 備註」的整體備註是同一份，會跟著標註一起匯出。
+        和右側「標注 → 備註」的整體備註是同一份，會跟著標注一起匯出。
       </span>
     </label>
   </div>

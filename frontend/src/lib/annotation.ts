@@ -1036,7 +1036,7 @@ export function parseFile(input: string): ParseResult {
   try {
     raw = JSON.parse(input);
   } catch {
-    return { ok: false, error: '不是有效的 JSON。請貼上完整的標註檔內容。' };
+    return { ok: false, error: '不是有效的 JSON。請貼上完整的標注檔內容。' };
   }
   if (isRecordObject(raw) && raw.format === 'maimotion-hand-annotation-bundle') {
     return { ok: false, error: '這是多份譜面的整包標記檔，請在「新增」視窗貼上或用「開啟標記檔」匯入。' };
@@ -1050,17 +1050,17 @@ function isRecordObject(value: unknown): value is Record<string, unknown> {
 
 /** 已經 JSON.parse 過的標註檔（整包標註檔裡的每一份也用這個）。 */
 export function parseValue(raw: unknown): ParseResult {
-  if (typeof raw !== 'object' || raw === null) return { ok: false, error: '標註檔內容是空的。' };
+  if (typeof raw !== 'object' || raw === null) return { ok: false, error: '標注檔內容是空的。' };
   const data = raw as Record<string, unknown>;
   if (data.format !== ANNOTATION_FORMAT) {
-    return { ok: false, error: `不是真人手順標註檔（format 應為 ${ANNOTATION_FORMAT}）。` };
+    return { ok: false, error: `不是真人手順標注檔（format 應為 ${ANNOTATION_FORMAT}）。` };
   }
   if (data.version !== ANNOTATION_VERSION) {
-    return { ok: false, error: `標註檔版本 ${String(data.version)} 不支援，本版只讀第 ${ANNOTATION_VERSION} 版。` };
+    return { ok: false, error: `標注檔版本 ${String(data.version)} 不支援，本版只讀第 ${ANNOTATION_VERSION} 版。` };
   }
   const chart = data.chart as Record<string, unknown> | undefined;
   if (!chart || typeof chart.source !== 'string' || chart.source.trim() === '') {
-    return { ok: false, error: '標註檔沒有附原譜，無法對應音符。' };
+    return { ok: false, error: '標注檔沒有附原譜，無法對應 Notes。' };
   }
   const input_notes = Array.isArray(data.notes) ? data.notes : [];
   const video = linkToFile(linkFromFile(data.video));

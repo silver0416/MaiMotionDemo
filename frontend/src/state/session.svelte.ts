@@ -512,8 +512,8 @@ export class Session {
         title: fromCache ? '已載入先前的分析' : label,
         body:
           skipped > 0
-            ? `${notes} 個音符・${candidates} 個候選方案；有 ${skipped} 處模型走不下去，先略過，位置見「方案」分頁。`
-            : `${notes} 個音符・${candidates} 個候選方案`,
+            ? `${notes} 個 Notes・${candidates} 個候選方案；有 ${skipped} 處模型走不下去，先略過，位置見「方案」分頁。`
+            : `${notes} 個 Notes・${candidates} 個候選方案`,
       });
       return;
     }

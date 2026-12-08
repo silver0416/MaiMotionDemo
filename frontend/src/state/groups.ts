@@ -16,7 +16,7 @@ export function markGroupAt(note: Note | null): void {
     return;
   }
   if (!note) {
-    toasts.show({ id: TOAST, tone: 'info', title: '先選一顆音符', body: '在清單或盤面點選這組的第一顆，再按 G。' });
+    toasts.show({ id: TOAST, tone: 'info', title: '先選一顆 Note', body: '在清單或盤面點選這組的第一顆，再按 G。' });
     return;
   }
   const result = annotation.markGroup(note);
@@ -25,7 +25,7 @@ export function markGroupAt(note: Note | null): void {
     // 清單上方的浮動提示會說明下一步，不另外跳提示。
     toasts.dismiss(TOAST);
   } else if (result.kind === 'too-short') {
-    toasts.show({ id: TOAST, tone: 'warn', title: '一組至少要兩顆音符', body: '選別顆當最後一顆，或按 Esc 取消。' });
+    toasts.show({ id: TOAST, tone: 'warn', title: '一組至少要兩顆 Notes', body: '選別顆當最後一顆，或按 Esc 取消。' });
   } else if (result.kind === 'exists' && result.index !== undefined) {
     toasts.show({ id: TOAST, tone: 'info', title: `已經有這一組（${annotation.groupName(result.index)}）` });
   } else if (result.index !== undefined) {
@@ -34,7 +34,7 @@ export function markGroupAt(note: Note | null): void {
       id: TOAST,
       tone: 'ok',
       title: `已標分組 ${annotation.groupName(result.index)}`,
-      body: `${group ? annotation.groupNotes(group).length : 0} 顆音符。會跟著標註一起匯出。`,
+      body: `${group ? annotation.groupNotes(group).length : 0} 顆 Notes。會跟著標注一起匯出。`,
     });
   }
 }
@@ -49,7 +49,7 @@ export function groupPicked(): void {
   const result = annotation.createGroup(annotation.pickedSteps.map((step) => step.note));
   if (!result) return;
   if (result.kind === 'too-short') {
-    toasts.show({ id: TOAST, tone: 'warn', title: '一組至少要兩顆音符', body: '多選幾顆再建立分組。' });
+    toasts.show({ id: TOAST, tone: 'warn', title: '一組至少要兩顆 Notes', body: '多選幾顆再建立分組。' });
   } else if (result.kind === 'exists' && result.index !== undefined) {
     toasts.show({ id: TOAST, tone: 'info', title: `已經有這一組（${annotation.groupName(result.index)}）` });
   } else if (result.index !== undefined) {
@@ -58,7 +58,7 @@ export function groupPicked(): void {
       id: TOAST,
       tone: 'ok',
       title: `已標分組 ${annotation.groupName(result.index)}`,
-      body: `${group ? annotation.groupNotes(group).length : 0} 顆音符。會跟著標註一起匯出。`,
+      body: `${group ? annotation.groupNotes(group).length : 0} 顆 Notes。會跟著標注一起匯出。`,
       action: { label: '復原', icon: 'rotate-ccw', run: () => annotation.restoreGroups(before) },
     });
   }
@@ -86,7 +86,7 @@ export async function prefillGroups(): Promise<void> {
         id: TOAST,
         tone: 'info',
         title: '沒有可以預填的分組',
-        body: groups.length === 0 ? '這份譜面找不到連續的節奏組。' : '自動分組的音符都已經在現有分組裡。',
+        body: groups.length === 0 ? '這份譜面找不到連續的節奏組。' : '自動分組的 Notes 都已經在現有分組裡。',
       });
       return;
     }
@@ -94,7 +94,7 @@ export async function prefillGroups(): Promise<void> {
       id: TOAST,
       tone: 'ok',
       title: `已預填 ${count} 組分組`,
-      body: '預填只是草稿，確認或修改後才算真人分組。已經在分組裡的音符不動。',
+      body: '預填只是草稿，確認或修改後才算真人分組。已經在分組裡的 Notes 不動。',
       action: { label: '復原', icon: 'rotate-ccw', run: () => annotation.restoreGroups(before) },
     });
   } catch (error) {

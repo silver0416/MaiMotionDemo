@@ -25,7 +25,7 @@ export async function showDiscDefaultsIntroOnce(): Promise<void> {
     id: 'disc-defaults-intro',
     tone: 'info',
     title: '盤面的預設顯示已更新',
-    body: '音符改用遊戲的配色，判定時會放出光暈，盤面格線先收起來。之後也可以在「顯示」分頁調整。',
+    body: 'Notes 改用遊戲的配色，判定時會放出光暈，盤面格線先收起來。之後也可以在「顯示」分頁調整。',
     sticky: true,
     toggles: [
       { label: '照遊戲上色', checked: () => view.noteColors, set: (on) => (view.noteColors = on) },

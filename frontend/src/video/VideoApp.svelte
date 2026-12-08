@@ -48,7 +48,7 @@
   const CUE_MODES: { id: CueMode; label: string; hint: string }[] = [
     { id: 'segment', label: '播放片段', hint: '從判定前一點慢速播到判定後' },
     { id: 'jump', label: '只跳過去', hint: '停在判定那一格' },
-    { id: 'off', label: '不跟隨', hint: '選音符時影片不動' },
+    { id: 'off', label: '不跟隨', hint: '選 Note 時影片不動' },
   ];
   /** 找不到主視窗的等待時間 */
   const HELLO_WAIT_MS = 1500;
@@ -773,13 +773,13 @@
           {#if !chart}
             {#if lonely}
               <p>找不到主視窗。</p>
-              <p class="small muted">請從主視窗「標註」分頁的「影片同步」開啟這個視窗。</p>
+              <p class="small muted">請從主視窗「標注」分頁的「影片同步」開啟這個視窗。</p>
             {:else}
               <p class="small muted">連線到主視窗…</p>
             {/if}
           {:else if !chart.recordId}
             <p>主視窗還沒有開啟譜面。</p>
-            <p class="small muted help">先在主視窗左側開啟一筆譜面紀錄，影片會跟著那份譜面的標註保存。</p>
+            <p class="small muted help">先在主視窗左側開啟一筆譜面紀錄，影片會跟著那份譜面的標注保存。</p>
           {:else if missing && link}
             <p>這部影片還沒下載</p>
             <p class="small muted truncate">{link.title}</p>
@@ -946,16 +946,16 @@
           </div>
           {#if !synced}
             <ol class="steps small help">
-              <li>播放或逐格（← →）把影片停在第一顆音符被打到的那一格。</li>
-              <li>按「設為第一顆」。之後在主視窗選任何音符，影片都會跳到對應位置。</li>
+              <li>播放或逐格（← →）把影片停在第一顆 Note 被打到的那一格。</li>
+              <li>按「設為第一顆」。之後在主視窗選任何 Note，影片都會跳到對應位置。</li>
             </ol>
           {/if}
           <div class="row row-wrap">
             <button class="btn" class:btn--primary={!synced} onclick={() => alignTo(chart?.firstTime)} disabled={!src || !link || chart?.firstTime === null || chart?.firstTime === undefined}>
               設為第一顆
             </button>
-            <button class="btn" onclick={() => alignTo(chart?.selected?.time)} disabled={!src || !link || !chart?.selected} title={chart?.selected ? `把目前畫面對到 ${chart.selected.label}` : '主視窗沒有選取音符'}>
-              設為選取的音符
+            <button class="btn" onclick={() => alignTo(chart?.selected?.time)} disabled={!src || !link || !chart?.selected} title={chart?.selected ? `把目前畫面對到 ${chart.selected.label}` : '主視窗沒有選取 Note'}>
+              設為選取的 Note
             </button>
           </div>
           {#if synced}
@@ -973,7 +973,7 @@
               <span class="field-label">檢查</span>
               <div class="btn-group btn-group--fill">
                 <button class="btn-group-item" onclick={() => showAt(chart?.firstTime)} disabled={chart?.firstTime === null}>第一顆</button>
-                <button class="btn-group-item" onclick={() => showAt(chart?.selected?.time)} disabled={!chart?.selected}>選取的音符</button>
+                <button class="btn-group-item" onclick={() => showAt(chart?.selected?.time)} disabled={!chart?.selected}>選取的 Note</button>
                 <button class="btn-group-item" onclick={() => showAt(chart?.lastTime)} disabled={chart?.lastTime === null}>最後一顆</button>
               </div>
               <span class="field-hint help">最後一顆也對得上，整首就沒有跑掉。</span>
@@ -982,8 +982,8 @@
         </section>
 
         <section class="section stack-sm" aria-labelledby="sync-cue">
-          <div class="section-title" id="sync-cue">選音符時</div>
-          <div class="modes" role="radiogroup" aria-label="選音符時影片的動作">
+          <div class="section-title" id="sync-cue">選 Note 時</div>
+          <div class="modes" role="radiogroup" aria-label="選 Note 時影片的動作">
             {#each CUE_MODES as mode (mode.id)}
               <label class="check">
                 <input type="radio" name="cue-mode" value={mode.id} bind:group={cue.mode} />
@@ -1030,9 +1030,9 @@
           <div class="section-title" id="sync-keys">快捷鍵</div>
           <p class="xsmall muted keys">
             <kbd>Space</kbd> 播放　<kbd>←</kbd><kbd>→</kbd> 逐格　<kbd>Shift</kbd>+<kbd>←</kbd><kbd>→</kbd> 1 秒　<kbd>R</kbd> 重播這顆<br />
-            <kbd>↑</kbd><kbd>↓</kbd> 上／下一顆音符　<kbd>A</kbd> 左手　<kbd>D</kbd> 右手　<kbd>S</kbd> 信心　<kbd>Enter</kbd> 確認預填　<kbd>N</kbd> 下一顆未確認
+            <kbd>↑</kbd><kbd>↓</kbd> 上／下一顆 Note　<kbd>A</kbd> 左手　<kbd>D</kbd> 右手　<kbd>S</kbd> 信心　<kbd>Enter</kbd> 確認預填　<kbd>N</kbd> 下一顆未確認
           </p>
-          <p class="xsmall muted">標註快捷鍵會送到主視窗，在這裡看影片就能直接標。</p>
+          <p class="xsmall muted">標注快捷鍵會送到主視窗，在這裡看影片就能直接標。</p>
         </section>
       {/if}
     </div>

@@ -130,7 +130,7 @@
     <div class="stack-sm">
       <label class="check">
         <input type="checkbox" bind:checked={view.showNotes} />
-        <span>顯示譜面音符</span>
+        <span>顯示譜面 Notes</span>
       </label>
       <label class="check">
         <input type="checkbox" bind:checked={view.showLeft} />
@@ -153,7 +153,7 @@
       </label>
       <label class="check">
         <input type="checkbox" bind:checked={view.showAssignmentTags} />
-        <span>在音符旁標出 L／R</span>
+        <span>在 Notes 旁標出 L／R</span>
       </label>
       <label class="check">
         <input type="checkbox" bind:checked={view.showHandovers} />
@@ -164,7 +164,7 @@
         <span>
           顯示手掌覆蓋區
           <span class="field-hint help">
-            核心判定為一掌覆蓋時才會出現；畫在音符與手軌跡下層，覺得擋到就關掉。
+            核心判定為一掌覆蓋時才會出現；畫在 Notes 與手的軌跡下層，覺得擋到就關掉。
           </span>
         </span>
       </label>
@@ -288,8 +288,8 @@
   </section>
 
   <section id="note-display-settings" class="section">
-    <div class="section-title"><span>音符呈現</span></div>
-    <div class="seg" role="group" aria-label="音符顯示方式" use:segmented>
+    <div class="section-title"><span>Notes 呈現</span></div>
+    <div class="seg" role="group" aria-label="Notes 顯示方式" use:segmented>
       <button
         class="seg-btn"
         aria-pressed={view.noteMode === 'window'}
@@ -304,7 +304,7 @@
     <label class="check" style="margin-top: var(--space-3)">
       <input type="checkbox" bind:checked={view.approach} disabled={view.noteMode !== 'window'} />
       <span>
-        音符飛入動畫
+        Notes 飛入動畫
         <span class="field-hint help">
           Tap／Hold／Slide 先在內圈原地放大，再飛向鍵位；Touch 原地由外往落點收攏。純視覺效果，不改變判定時間。
         </span>
@@ -341,7 +341,7 @@
       <span>
         照遊戲上色
         <span class="field-hint help">
-          Tap／Hold 粉紅、Slide 與 Touch 藍、同時押黃、Break 橘，Touch Hold 四色。關掉是白色音符，粉紅與藍只留給左右手。
+          Tap／Hold 粉紅、Slide 與 Touch 藍、同時押黃、Break 橘，Touch Hold 四色。關掉是白色 Notes，粉紅與藍只留給左右手。
         </span>
       </span>
     </label>
@@ -365,7 +365,7 @@
       <span>
         打擊效果
         <span class="field-hint help">
-          音符判定的那一刻在原地放出光暈：一般音符是六角形，Break 是星星，Touch 是實心圓；Hold 按住時是一圈圈往外擴的圓，放開才是六角形。只是畫面效果，不代表判定結果。
+          Note 判定的那一刻在原地放出光暈：一般 Note 是六角形，Break 是星星，Touch 是實心圓；Hold 按住時是一圈圈往外擴的圓，放開才是六角形。只是畫面效果，不代表判定結果。
         </span>
       </span>
     </label>
@@ -374,7 +374,7 @@
   <section class="section">
     <div class="section-title"><span>盤面校準與縮放</span></div>
     <p class="field-hint help" style="margin-bottom: var(--space-3)">
-      盤面底圖是向量繪製、和音符一起移動；這裡只改變畫面上的位置與大小，不影響座標與搜尋結果。
+      盤面底圖是向量繪製、和 Notes 一起移動；這裡只改變畫面上的位置與大小，不影響座標與搜尋結果。
     </p>
 
     <label class="check" style="margin-bottom: var(--space-3)">

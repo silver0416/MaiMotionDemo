@@ -45,7 +45,7 @@
     handcam.phase = 'loading-notes';
     const notes = await requestNotes();
     if (notes.length === 0) {
-      handcam.error = '主視窗沒有可預填的音符（譜面還沒分析完成，或沒有定位鍵）。';
+      handcam.error = '主視窗沒有可預填的 Notes（譜面還沒分析完成，或沒有定位鍵）。';
       handcam.phase = 'idle';
       return;
     }
@@ -81,7 +81,7 @@
 <section class="section stack-sm" aria-labelledby="hc-intro">
   <div class="section-title" id="hc-intro">從手元影片預填左右手</div>
   <p class="small muted help">
-    偵測影片裡玩家的雙手，推出每顆音符是哪隻手打的，填成「預填」草稿；確認之後才算真人資料，已經標過的不會被改。
+    偵測影片裡玩家的雙手，推出每顆 Note 是哪隻手打的，填成「預填」草稿；確認之後才算真人資料，已經標過的不會被改。
     看得到玩家肩膀和手臂的機位最準；拍不到肩膀時會改用手在盤面上的位置分左右，錯誤會多一些。
   </p>
   {#if handcam.gpu === false}
@@ -259,7 +259,7 @@
         <span class="small">已填入 {handcam.applied} 顆</span>
       {/if}
     </div>
-    <p class="xsmall muted help">只填還沒標的步驟；原本是預填的會改成影片的結果；真人標註不動。</p>
+    <p class="xsmall muted help">只填還沒標的步驟；原本是預填的會改成影片的結果；真人標注不動。</p>
   </section>
 {/if}
 

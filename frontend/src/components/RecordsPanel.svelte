@@ -45,7 +45,7 @@
     { id: 'opened', label: '最近開啟' },
     { id: 'name', label: '名稱' },
     { id: 'level', label: '難度高到低' },
-    { id: 'labeled', label: '標註最多' },
+    { id: 'labeled', label: '標注最多' },
   ];
   /** 'all' 全部、'none' 未分類，其餘為資料夾 id。 */
   type FolderView = string;
@@ -681,7 +681,7 @@
       if (!path) return;
       const notes = [];
       if (result.unlabeled > 0) notes.push(`${result.unlabeled} 份還沒有手順（仍附原譜與整理資訊）`);
-      if (result.unordered > 0) notes.push(`${result.unordered} 份沒有解析結果，音符依時間排列`);
+      if (result.unordered > 0) notes.push(`${result.unordered} 份沒有解析結果，Notes 依時間排列`);
       showSaved('records-export', `已匯出 ${result.count} 份標記檔`, path, notes.join('；') || undefined);
     } catch (error) {
       toasts.show({ id: 'records-export', tone: 'error', title: '匯出失敗', body: String(error) });
@@ -720,7 +720,7 @@
       id: 'records-delete',
       tone: 'info',
       title: removed.length === 1 ? `已刪除「${recordTitle(removed[0])}」` : `已刪除 ${removed.length} 筆紀錄`,
-      body: '標註與時間軸標籤一起刪除；按「復原」可以放回來。',
+      body: '標注與時間軸標籤一起刪除；按「復原」可以放回來。',
       action: { label: '復原', icon: 'rotate-ccw', run: () => records.restore(removed) },
     });
   }
