@@ -101,7 +101,7 @@ export function buildDebugReport(input: DebugInput): string {
   }
   if (response?.chart) {
     meta.push(
-      `- 譜面：${response.chart.notes.length} 個音符，長度 ${formatClock(response.chart.durationSeconds)}`,
+      `- 譜面：${response.chart.notes.length} 個 Notes，長度 ${formatClock(response.chart.durationSeconds)}`,
     );
     meta.push(`- 候選方案數：${response.solutions.length}`);
   }
@@ -129,7 +129,7 @@ export function buildDebugReport(input: DebugInput): string {
         lines.push(`- 譜面時間：${formatClock(diagnostic.timeSeconds)}（${diagnostic.timeSeconds} 秒）`);
       }
       if (diagnostic.noteIds.length > 0) {
-        lines.push('- 相關音符：');
+        lines.push('- 相關 Notes：');
         for (const noteId of diagnostic.noteIds) {
           const note = noteById.get(noteId);
           lines.push(note ? noteLine(note) : `  - ${noteId}（譜面資料中找不到）`);
@@ -261,8 +261,8 @@ export interface CompareReportInput {
   annotationJson: string;
 }
 
-export const ANNOTATION_BEGIN = '<<<<< 標註檔開始 >>>>>';
-export const ANNOTATION_END = '<<<<< 標註檔結束 >>>>>';
+export const ANNOTATION_BEGIN = '<<<<< 標注檔開始 >>>>>';
+export const ANNOTATION_END = '<<<<< 標注檔結束 >>>>>';
 
 function percent(agreed: number, compared: number): string {
   return compared > 0 ? `${agreed}／${compared}（${Math.round((1000 * agreed) / compared) / 10}%）` : '—';
@@ -293,8 +293,8 @@ export function buildCompareReport(input: CompareReportInput): string {
   const meta = [
     `- 產生時間：${new Date().toISOString()}`,
     ...input.versionLines.map((line) => `- ${line}`),
-    `- 快速階梯一隻手刷完：${input.stairFlow ? '開' : '關'}`,
-    '- 位置：標註 → 比對',
+    `- 快速刷鍵一隻手刷完：${input.stairFlow ? '開' : '關'}`,
+    '- 位置：標注 → 比對',
     `- 譜面：${input.title || '（未命名）'}`,
     `- 比對狀態：${input.status}`,
     `- requestId：${input.requestId}`,
@@ -322,7 +322,7 @@ export function buildCompareReport(input: CompareReportInput): string {
     const lines = [`## ${COMPARE_ALERT_TITLE.infeasible}`, '', item.message, '', `- 譜面時間：${clockWithSeconds(item.timeSeconds)}`];
     if (item.sourceSpan) lines.push(`- 原文位置：第 ${item.sourceSpan.line} 行、第 ${item.sourceSpan.column} 欄`);
     if (item.noteIds.length > 0) {
-      lines.push('- 相關音符：');
+      lines.push('- 相關 Notes：');
       for (const noteId of item.noteIds) {
         const note = noteById.get(noteId);
         lines.push(note ? noteLine(note) : `  - ${noteId}（譜面資料中找不到）`);
@@ -336,11 +336,11 @@ export function buildCompareReport(input: CompareReportInput): string {
 
   const { summary } = input;
   const summaryLines = [
-    `- 已確認的標註：${summary.labeled} 顆`,
-    `- 參與比對：${summary.matched} 顆${summary.unmatchedKeys.length > 0 ? `（${summary.unmatchedKeys.length} 顆對不上音符）` : ''}`,
+    `- 已確認的標注：${summary.labeled} 顆`,
+    `- 參與比對：${summary.matched} 顆${summary.unmatchedKeys.length > 0 ? `（${summary.unmatchedKeys.length} 顆對不上 Note）` : ''}`,
     `- 吻合：${percent(summary.agreed, summary.compared)}`,
     `- 模型分數：${summary.modelCost === null ? '—' : summary.modelCost.toFixed(3)}`,
-    `- 照標註：${summary.humanCost === null ? '做不到' : summary.humanCost.toFixed(3)}${input.skipped.length > 0 && summary.humanCost !== null ? `（略過 ${input.skipped.length} 處）` : ''}`,
+    `- 照標注：${summary.humanCost === null ? '做不到' : summary.humanCost.toFixed(3)}${input.skipped.length > 0 && summary.humanCost !== null ? `（略過 ${input.skipped.length} 處）` : ''}`,
   ];
   if (summary.modelCost !== null && summary.humanCost !== null) {
     const gap = summary.humanCost - summary.modelCost;
@@ -348,7 +348,7 @@ export function buildCompareReport(input: CompareReportInput): string {
   }
   summaryLines.push(`- 與模型不同：${summary.divergences} 處`);
   if (summary.unmatchedKeys.length > 0) {
-    summaryLines.push('- 對不上音符的標記：', ...summary.unmatchedKeys.map((key) => `  - ${key}`));
+    summaryLines.push('- 對不上 Note 的標記：', ...summary.unmatchedKeys.map((key) => `  - ${key}`));
   }
   parts.push(`## 比對摘要\n\n${summaryLines.join('\n')}`);
 
@@ -360,7 +360,7 @@ export function buildCompareReport(input: CompareReportInput): string {
   }
 
   if (input.skipped.length > 0) {
-    parts.push(`## 照標註略過的地方（${input.skipped.length}）\n\n${spotLines(input.skipped)}`);
+    parts.push(`## 照標注略過的地方（${input.skipped.length}）\n\n${spotLines(input.skipped)}`);
   }
   if (input.modelSkipped.length > 0) {
     parts.push(`## 模型略過的地方（${input.modelSkipped.length}）\n\n${spotLines(input.modelSkipped)}`);
@@ -376,9 +376,9 @@ export function buildCompareReport(input: CompareReportInput): string {
 
   parts.push(
     [
-      '## 標註檔',
+      '## 標注檔',
       '',
-      '和「分享 → 複製標註」同一份（含原譜、標註、備註、分組與打法分支）。下面「標註檔開始」與「標註檔結束」兩行標記之間、圍欄裡的內容就是完整標註檔，可以直接貼到 App 的「標註 → 分享 → 匯入別人的標註」。',
+      '和「分享 → 複製標注」同一份（含原譜、標注、備註、分組與打法分支）。下面「標注檔開始」與「標注檔結束」兩行標記之間、圍欄裡的內容就是完整標注檔，可以直接貼到 App 的「標注 → 分享 → 匯入別人的標注」。',
       '',
       ANNOTATION_BEGIN,
       fence(input.annotationJson.replace(/\n+$/, ''), 'json'),

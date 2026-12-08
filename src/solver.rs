@@ -3311,7 +3311,7 @@ pub const HANDOVER_TOLERANCE: f64 = 0.1;
 
 /// 照標註求解走不下去時的說明。沒標換手時間的 Slide 走不下去時，solve_constrained 會自己
 /// 放寬成只限定開始滑的手，所以不再請標記者補標換手時間。
-pub const ANNOTATION_INFEASIBLE_MESSAGE: &str = "依標註的手順，模型在此時找不到能完成的動作（手被佔用、來不及移動，或 Slide 換手與模型的交接規則不合）。";
+pub const ANNOTATION_INFEASIBLE_MESSAGE: &str = "依標注的手順，模型在此時找不到能完成的動作（手被佔用、來不及移動，或 Slide 換手與模型的交接規則不合）。";
 
 impl HandRules {
     /// 只略過這些部分、不限制手順：pair_press 打開，其餘與不帶限制的求解相同。
@@ -3382,7 +3382,7 @@ struct Skipping {
 }
 
 /// 照標註略過時每一處的說明。
-pub const ANNOTATION_SKIPPED_MESSAGE: &str = "依標註的手順，模型在此時找不到能完成的動作；這幾顆的標記先擱著、照模型的手接下去，後面的標註照常求解。";
+pub const ANNOTATION_SKIPPED_MESSAGE: &str = "依標注的手順，模型在此時找不到能完成的動作；這幾顆的標記先擱著、照模型的手接下去，後面的標註照常求解。";
 
 /// 略過模式的退路：照標註走得下去的某一組裡，只違反標註的那些展開。
 struct Fork {
@@ -3558,7 +3558,7 @@ pub fn solve_constrained_skipping(
             solution.warnings.extend(opened_warning(&rules));
             if !skipped.is_empty() {
                 solution.warnings.push(format!(
-                    "照標註有 {} 處走不下去，那幾顆的標記先擱著、照模型的手接下去；這個方案也允許 Touch 在判定區間內晚接、Slide 進最後判定區就離手、Hold 在結尾不檢查的區間內提早放手。",
+                    "照標注有 {} 處走不下去，那幾顆的標記先擱著、照模型的手接下去；這個方案也允許 Touch 在判定區間內晚接、Slide 進最後判定區就離手、Hold 在結尾不檢查的區間內提早放手。",
                     skipped.len()
                 ));
             }

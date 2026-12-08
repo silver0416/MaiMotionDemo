@@ -683,7 +683,7 @@ fn evaluate_inner(
     if annotation.format != ANNOTATION_FORMAT || annotation.version != ANNOTATION_VERSION {
         response.diagnostics.push(Diagnostic::plain(
             "invalid_annotation",
-            format!("不是可讀的標註檔：需要 {ANNOTATION_FORMAT} 第 {ANNOTATION_VERSION} 版"),
+            format!("不是可讀的標注檔：需要 {ANNOTATION_FORMAT} 第 {ANNOTATION_VERSION} 版"),
         ));
         return response;
     }

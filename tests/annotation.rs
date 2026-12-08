@@ -265,7 +265,7 @@ fn every_place_the_annotation_breaks_is_listed_and_the_rest_is_followed() {
     assert!(s
         .warnings
         .iter()
-        .any(|w| w.contains("照標註有 2 處走不下去")));
+        .any(|w| w.contains("照標注有 2 處走不下去")));
 }
 
 /// 四月の雨 開頭：右手按住的 Hold 3 結束的同一瞬間，同一隻手從 2 開始滑 2q7。

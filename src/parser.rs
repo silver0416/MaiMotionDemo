@@ -263,7 +263,7 @@ impl<'a> Parser<'a> {
         if self.chart.notes.len() > MAX_NOTES {
             return Err(self.error(
                 "invalid",
-                "Demo 每次最多分析 10000 個音符，請縮短片段",
+                "Demo 每次最多分析 10000 個 Notes，請縮短片段",
                 start,
             ));
         }
@@ -436,13 +436,13 @@ impl<'a> Parser<'a> {
         let start = self.at;
         let c = self
             .peek()
-            .ok_or_else(|| self.error("invalid", "缺少音符", start))?;
+            .ok_or_else(|| self.error("invalid", "缺少 Note", start))?;
         if matches!(c, 'A' | 'B' | 'C' | 'D' | 'E') {
             return self.touch_note(start);
         }
         if !('1'..='8').contains(&c) {
             self.at += 1;
-            return Err(self.error("invalid", "音符必須是 1–8 或 Touch 區 A–E", start));
+            return Err(self.error("invalid", "Note 必須是 1–8 或 Touch 區 A–E", start));
         }
         let button = c as u8 - b'0';
         self.at += 1;
@@ -656,10 +656,10 @@ pub fn parse_chart(source: &str, first_seconds: f64) -> Result<ParseOutput, Diag
             }
             ',' => {
                 if slash {
-                    return Err(p.error("invalid", "/ 後缺少音符", start));
+                    return Err(p.error("invalid", "/ 後缺少 Note", start));
                 }
                 if pseudo_pending {
-                    return Err(p.error("invalid", "反引號後缺少音符", start));
+                    return Err(p.error("invalid", "反引號後缺少 Note", start));
                 }
                 let step = match p.fixed_step {
                     Some(s) => s,
@@ -685,14 +685,14 @@ pub fn parse_chart(source: &str, first_seconds: f64) -> Result<ParseOutput, Diag
             }
             '/' => {
                 if !had_note || slash {
-                    return Err(p.error("invalid", "/ 必須放在兩個音符之間", start));
+                    return Err(p.error("invalid", "/ 必須放在兩個 Notes 之間", start));
                 }
                 p.at += 1;
                 slash = true;
             }
             '`' => {
                 if !had_note {
-                    return Err(p.error("invalid", "` 必須放在兩個音符之間", start));
+                    return Err(p.error("invalid", "` 必須放在兩個 Notes 之間", start));
                 }
                 p.at += 1;
                 p.pseudo += 1;
@@ -706,7 +706,7 @@ pub fn parse_chart(source: &str, first_seconds: f64) -> Result<ParseOutput, Diag
                     return Err(p.error("invalid", "E 前有未完成的 EACH", start));
                 }
                 if pseudo_pending {
-                    return Err(p.error("invalid", "反引號後缺少音符", start));
+                    return Err(p.error("invalid", "反引號後缺少 Note", start));
                 }
                 if p.peek().is_some() {
                     return Err(p.error("invalid", "E 之後不可再有內容", start));
@@ -730,10 +730,10 @@ pub fn parse_chart(source: &str, first_seconds: f64) -> Result<ParseOutput, Diag
         return Err(p.error("invalid", "譜面缺少結束符號 E", p.at));
     }
     if slash {
-        return Err(p.error("invalid", "/ 後缺少音符", p.at));
+        return Err(p.error("invalid", "/ 後缺少 Note", p.at));
     }
     if pseudo_pending {
-        return Err(p.error("invalid", "反引號後缺少音符", p.at));
+        return Err(p.error("invalid", "反引號後缺少 Note", p.at));
     }
     if !ended {
         notices.push(Diagnostic::info(
@@ -754,7 +754,7 @@ pub fn parse_chart(source: &str, first_seconds: f64) -> Result<ParseOutput, Diag
         ));
     }
     if p.chart.notes.is_empty() {
-        return Err(p.error("invalid", "譜面沒有音符", 0));
+        return Err(p.error("invalid", "譜面沒有 Notes", 0));
     }
     if p.chart.duration_seconds > MAX_SECONDS {
         return Err(p.error("invalid", "時間軸上限為 3600 秒", 0));
