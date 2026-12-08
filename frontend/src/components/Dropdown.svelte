@@ -10,7 +10,8 @@
    * 選單用 fixed 定位，不會被外層面板的 overflow 裁掉。
    */
   interface Props {
-    options: readonly { id: T; label: string }[];
+    /** 選項可各帶一個圖示：選單裡畫在文字前面，按鈕上顯示目前選項的圖示（優先於 icon）。 */
+    options: readonly { id: T; label: string; icon?: IconName }[];
     value: T;
     onChange: (value: T) => void;
     /** 給輔助技術的名稱。 */
@@ -19,9 +20,15 @@
     title?: string;
     /** 選單對齊按鈕的哪一側。 */
     align?: 'start' | 'end';
+    /**
+     * 填滿外層寬度（例如側欄太窄時代替分頁列）：按鈕高 34、文字靠左、箭頭靠右，
+     * 選單和按鈕同寬。
+     */
+    wide?: boolean;
   }
 
-  let { options, value, onChange, label, icon, title, align = 'end' }: Props = $props();
+  let { options, value, onChange, label, icon, title, align = 'end', wide = false }: Props =
+    $props();
 
   const ITEM_HEIGHT = 32;
   const ITEM_GAP = 2;
@@ -32,26 +39,27 @@
   let hover = $state<number | null>(null);
   let button: HTMLButtonElement | null = $state(null);
   let menu: HTMLElement | null = $state(null);
-  let position = $state({ left: 0, top: 0 });
+  let position = $state({ left: 0, top: 0, width: 0 });
   /** 每次開啟都換一個值，讓選項的進場動畫重播。 */
   let openCount = $state(0);
 
   const selectedIndex = $derived(Math.max(0, options.findIndex((option) => option.id === value)));
   const indicatorIndex = $derived(hover ?? selectedIndex);
   const current = $derived(options[selectedIndex]?.label ?? '');
+  const triggerIcon = $derived(options[selectedIndex]?.icon ?? icon);
   const menuId = `dropdown-${Math.random().toString(36).slice(2, 9)}`;
 
   function place() {
     if (!button) return;
     const rect = button.getBoundingClientRect();
-    const width = Math.max(168, menu?.offsetWidth ?? 168);
+    const width = wide ? rect.width : Math.max(168, menu?.offsetWidth ?? 168);
     const height = options.length * (ITEM_HEIGHT + ITEM_GAP) + PAD * 2;
     const margin = 8;
     let left = align === 'end' ? rect.right - width : rect.left;
     left = Math.max(margin, Math.min(left, window.innerWidth - width - margin));
     let top = rect.bottom + 6;
     if (top + height > window.innerHeight - margin) top = Math.max(margin, rect.top - 6 - height);
-    position = { left, top };
+    position = { left, top, width: wide ? width : 0 };
   }
 
   function show() {
@@ -144,7 +152,7 @@
   const motion = $derived(!reducedMotion());
 </script>
 
-<span class="dropdown">
+<span class="dropdown" class:is-wide={wide}>
   <button
     bind:this={button}
     class="trigger"
@@ -160,7 +168,7 @@
     onclick={() => (open ? hide() : show())}
     onkeydown={onKeydown}
   >
-    {#if icon}<Icon name={icon} size={13} />{/if}
+    {#if triggerIcon}<Icon name={triggerIcon} size={wide ? 14 : 13} />{/if}
     <span class="trigger-label">{current}</span>
     <span class="chevron"><Icon name="chevron-down" size={14} /></span>
   </button>
@@ -174,7 +182,7 @@
     role="listbox"
     tabindex="-1"
     aria-label={label}
-    style={`left:${position.left}px;top:${position.top}px`}
+    style={`left:${position.left}px;top:${position.top}px${position.width ? `;width:${position.width}px` : ''}`}
     onpointerleave={() => (hover = null)}
   >
     <span
@@ -197,7 +205,10 @@
           onpointerenter={() => (hover = index)}
           onclick={() => pick(index)}
         >
-          <span class="item-label">{option.label}</span>
+          <span class="item-label">
+            {#if option.icon}<Icon name={option.icon} size={14} />{/if}
+            {option.label}
+          </span>
           {#if index === selectedIndex}
             <svg class="tick check-draw" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M20 6 9 17l-5-5" />
@@ -245,6 +256,30 @@
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  /* 填滿寬度：代替分頁列時和它同高（34，與輸入框一致），切換時下方內容不跳動；
+     目前的分頁名稱加粗，讀起來就是「現在在這一頁」。 */
+  .dropdown.is-wide {
+    display: flex;
+    width: 100%;
+  }
+
+  .is-wide .trigger {
+    flex: 1 1 auto;
+    height: 34px;
+    padding: 0 12px 0 14px;
+    color: var(--c-text-strong);
+    font-weight: 600;
+  }
+
+  .is-wide .trigger-label {
+    flex: 1 1 auto;
+    text-align: left;
+  }
+
+  .is-wide .menu {
+    transform-origin: top center;
   }
 
   .chevron {
@@ -342,6 +377,13 @@
   .item.is-selected {
     color: var(--c-text-strong);
     font-weight: 600;
+  }
+
+  .item-label {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
   }
 
   .tick {

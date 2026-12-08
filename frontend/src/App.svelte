@@ -18,6 +18,7 @@
   import ReleaseNotesDialog from './components/ReleaseNotesDialog.svelte';
   import DropOverlay from './components/DropOverlay.svelte';
   import Icon, { type IconName } from './components/Icon.svelte';
+  import Dropdown from './components/Dropdown.svelte';
   import SkeletonList from './components/SkeletonList.svelte';
   import { GUIDE_URL, openExternalUrl } from './lib/api';
   import { afterPaint } from './lib/frame';
@@ -78,6 +79,27 @@
   const savedPanes = loadPanes();
 
   let tab = $state<Tab>('solution');
+
+  let tabSlot: HTMLElement | null = $state(null);
+  let tabMeasure: HTMLElement | null = $state(null);
+  /**
+   * 分頁列放不下時改成下拉選單。看不見的量尺把五個分頁照一般分段鈕的寬度排開（每顆左右各留 10px），
+   * 側欄比它窄就切換；量的是實際字寬，換配色字型或字型晚載入也會重算。
+   */
+  let compactTabs = $state(false);
+
+  $effect(() => {
+    const slot = tabSlot;
+    const measure = tabMeasure;
+    if (!slot || !measure) return;
+    const update = () => (compactTabs = slot.clientWidth < measure.offsetWidth);
+    const observer = new ResizeObserver(update);
+    observer.observe(slot);
+    observer.observe(measure);
+    update();
+    return () => observer.disconnect();
+  });
+
   /** 重的分頁（標註）晚一個畫面才掛上：先畫出分頁切換與骨架，不讓點擊卡住。 */
   const HEAVY_TABS: ReadonlySet<Tab> = new Set(['annotate']);
   let deferredTab = $state<Tab>('solution');
@@ -465,17 +487,38 @@
 
     <div class="column side-wrap">
       <aside class="pane side-column">
-        <div class="tabbar seg" role="group" aria-label="側欄面板" use:segmented>
-          {#each TABS as item (item.id)}
-            <button
-              class="tab seg-btn"
-              aria-pressed={tab === item.id}
-              onclick={() => (tab = item.id)}
-            >
-              <Icon name={item.icon} size={14} />
-              {item.label}
-            </button>
-          {/each}
+        <div class="tabbar" bind:this={tabSlot}>
+          {#if compactTabs}
+            <Dropdown
+              wide
+              align="start"
+              options={TABS}
+              value={tab}
+              onChange={(next) => (tab = next)}
+              label="側欄面板"
+            />
+          {:else}
+            <div class="seg" role="group" aria-label="側欄面板" use:segmented>
+              {#each TABS as item (item.id)}
+                <button
+                  class="tab seg-btn"
+                  aria-pressed={tab === item.id}
+                  onclick={() => (tab = item.id)}
+                >
+                  <Icon name={item.icon} size={14} />
+                  {item.label}
+                </button>
+              {/each}
+            </div>
+          {/if}
+          <div class="seg seg--fit tab-measure" bind:this={tabMeasure} aria-hidden="true">
+            {#each TABS as item (item.id)}
+              <span class="seg-btn">
+                <Icon name={item.icon} size={14} />
+                {item.label}
+              </span>
+            {/each}
+          </div>
         </div>
         <div class="side-main">
           <div class="side-body scroll">
@@ -670,13 +713,25 @@
   }
 
   /* 第一層：分段控制。整條是一個凹槽，選中的分頁是滑動的反白膠囊；
-     第二層（例如標註分頁裡的子頁）改用底線分頁，兩層一眼就分得出來。 */
+     第二層（例如標註分頁裡的子頁）用 .seg--soft，兩層一眼就分得出來。
+     側欄窄到分頁擠在一起時換成同高的下拉選單（見 compactTabs）。 */
   .tabbar {
+    position: relative;
     margin: var(--space-2);
   }
 
   .tab {
     padding: 0 var(--space-1);
+  }
+
+  /* 量尺：和分頁列同字型同圖示，照一般分段鈕的自然寬度排開，不顯示也不佔版面。 */
+  .tab-measure {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: max-content;
+    visibility: hidden;
+    pointer-events: none;
   }
 
   .side-main {
