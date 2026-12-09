@@ -2,6 +2,7 @@
   import ContextMenu, { type MenuItem } from '../components/ContextMenu.svelte';
   import Icon from '../components/Icon.svelte';
   import DownloadError from './DownloadError.svelte';
+  import { readPref, writePref } from '../lib/prefs';
   import {
     formatBytes,
     formatDuration,
@@ -91,25 +92,16 @@
   }
 
   // ---- 已下載：預設只列這份譜面的影片，打開開關才列全部。
-  const SHOW_ALL_KEY = 'maimotion.video-show-all.v1';
-
   function loadShowAll(): boolean {
-    try {
-      return localStorage.getItem(SHOW_ALL_KEY) === '1';
-    } catch {
-      return false;
-    }
+    return readPref('videoShowAll') === '1';
   }
 
   let showAll = $state(loadShowAll());
 
   function setShowAll(value: boolean) {
     showAll = value;
-    try {
-      localStorage.setItem(SHOW_ALL_KEY, value ? '1' : '0');
-    } catch {
-      // 存不了只影響下次開啟。
-    }
+    // 存不了只影響下次開啟。
+    writePref('videoShowAll', value ? '1' : '0');
   }
 
   /** 屬於這份譜面（或正在使用）的影片。 */

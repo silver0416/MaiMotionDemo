@@ -1,5 +1,6 @@
 import { MAIN_LINEUP, migrateDraft, promoteMainCards } from '../lib/contract';
 import { STORE_SETTINGS, dbGet, dbPut } from '../lib/db';
+import { withoutChangeNotes } from '../lib/sync/changes';
 import type { ConfigDraft } from '../lib/types';
 import { session } from './session.svelte';
 import { view } from './view.svelte';
@@ -50,7 +51,7 @@ const VIEW_RESETS: Record<number, readonly ViewKey[]> = {
   2: ['approachSeconds'],
 };
 
-interface StoredSettings {
+export interface StoredSettings {
   view: Partial<Record<ViewKey, unknown>>;
   config: Partial<ConfigDraft>;
   firstSeconds: number;
@@ -116,6 +117,58 @@ function apply(stored: StoredSettings): void {
 }
 
 let started = false;
+/** 延遲中的存檔 */
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
+/** 上次寫進資料庫的設定；跟畫面上的不同＝有還沒存的修改（雲端同步要把它們疊在同步來的值上）。 */
+let saved: StoredSettings | null = null;
+/** 剛套回的同步設定（JSON）；監看到的變更就是它時不再寫一次，免得被當成本機修改又觸發一輪同步。 */
+let lastSynced: string | null = null;
+
+/** 這台存過設定（使用者改過，或從舊版讀回）；第一次同步時沒存過的不用問留哪邊。 */
+let customized = false;
+
+function save(value: StoredSettings): void {
+  saved = value;
+  customized = true;
+  void dbPut(STORE_SETTINGS, value, SETTINGS_KEY);
+}
+
+/** 這台的設定是不是改過（資料庫裡有存檔）。 */
+export function settingsCustomized(): boolean {
+  return customized;
+}
+
+/** 目前畫面上的設定，照資料庫裡的形狀（雲端同步用）。 */
+export function storedSettings(): StoredSettings {
+  return snapshot();
+}
+
+/** 上次寫進資料庫的設定（從沒存過時是讀完資料庫當下的設定）；還沒讀回資料庫時是 null。 */
+export function savedSettings(): StoredSettings | null {
+  return saved;
+}
+
+/** 延遲中的存檔馬上寫（關閉 App 前送出最後一輪同步用）。 */
+export function flushSettings(): void {
+  if (saveTimer === undefined) return;
+  clearTimeout(saveTimer);
+  saveTimer = undefined;
+  save(snapshot());
+}
+
+/**
+ * 套回雲端同步來的設定並立刻存檔。localEdits 為 true 表示 stored 裡疊了還沒存的本機修改：
+ * 照常發同步通知，那些修改下一輪才會上傳；否則不當成本機修改。
+ */
+export function applySyncedSettings(stored: StoredSettings, localEdits: boolean): void {
+  clearTimeout(saveTimer);
+  saveTimer = undefined;
+  apply(stored);
+  const value = snapshot();
+  lastSynced = JSON.stringify(value);
+  if (localEdits) save(value);
+  else withoutChangeNotes(() => save(value));
+}
 
 /**
  * 顯示設定與參數寫入資料庫。先讀回上次的值，再開始監看變更，
@@ -125,14 +178,13 @@ export async function startSettingsPersistence(): Promise<void> {
   if (started) return;
   started = true;
   const stored = await dbGet<StoredSettings>(STORE_SETTINGS, SETTINGS_KEY);
-  if (stored) {
-    apply(stored);
-    // 剛換過代就先寫回去記下新的版號，免得使用者沒再改任何設定時，下次啟動又把那幾個欄位換回預設。
-    if ((stored.viewLineup ?? 0) < VIEW_LINEUP) void dbPut(STORE_SETTINGS, snapshot(), SETTINGS_KEY);
-  }
+  if (stored) apply(stored);
+  saved = snapshot();
+  customized = !!stored;
+  // 剛換過代就先寫回去記下新的版號，免得使用者沒再改任何設定時，下次啟動又把那幾個欄位換回預設。
+  if (stored && (stored.viewLineup ?? 0) < VIEW_LINEUP) save(snapshot());
 
   $effect.root(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
     let first = true;
     $effect(() => {
       const value = snapshot();
@@ -140,8 +192,16 @@ export async function startSettingsPersistence(): Promise<void> {
         first = false;
         return;
       }
-      clearTimeout(timer);
-      timer = setTimeout(() => void dbPut(STORE_SETTINGS, value, SETTINGS_KEY), SAVE_DELAY_MS);
+      if (lastSynced !== null && JSON.stringify(value) === lastSynced) {
+        lastSynced = null;
+        return;
+      }
+      lastSynced = null;
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => {
+        saveTimer = undefined;
+        save(value);
+      }, SAVE_DELAY_MS);
     });
   });
 }

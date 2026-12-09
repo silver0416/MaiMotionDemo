@@ -1,6 +1,7 @@
 // 影片工具（yt-dlp、JS 執行環境）與已下載影片的狀態。影片視窗與設定視窗各自使用一份。
 
 import { isDesktop } from '../lib/api';
+import { onPrefChange, readPrefJson, writePrefJson } from '../lib/prefs';
 import {
   listenEvent,
   videoApi,
@@ -15,22 +16,16 @@ import {
 
 /**
  * 影片歸屬：影片 id → 譜面紀錄 id。在哪份譜面開著時下載或選用的影片就歸那份譜面，
- * 一部影片可以同時屬於多份譜面。存在 localStorage，主視窗與影片視窗同一個來源共用。
+ * 一部影片可以同時屬於多份譜面。存在 localStorage（lib/prefs.ts 的 videoOwners），主視窗與影片視窗同一個來源共用。
  */
-const OWNERS_KEY = 'maimotion.video-owners.v1';
-
 function loadOwners(): Record<string, string[]> {
-  try {
-    const raw = JSON.parse(localStorage.getItem(OWNERS_KEY) ?? 'null') as unknown;
-    if (!raw || typeof raw !== 'object') return {};
-    const out: Record<string, string[]> = {};
-    for (const [id, list] of Object.entries(raw as Record<string, unknown>)) {
-      if (Array.isArray(list)) out[id] = list.filter((item): item is string => typeof item === 'string');
-    }
-    return out;
-  } catch {
-    return {};
+  const raw = readPrefJson('videoOwners');
+  if (!raw || typeof raw !== 'object') return {};
+  const out: Record<string, string[]> = {};
+  for (const [id, list] of Object.entries(raw as Record<string, unknown>)) {
+    if (Array.isArray(list)) out[id] = list.filter((item): item is string => typeof item === 'string');
   }
+  return out;
 }
 
 function message(error: unknown): string {
@@ -68,11 +63,7 @@ export class VideoLibrary {
       await listenEvent<null>('video-library-changed', () => void this.refreshList()),
     );
     // 另一個視窗改了歸屬時跟著更新。
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === OWNERS_KEY) this.owners = loadOwners();
-    };
-    window.addEventListener('storage', onStorage);
-    this.#stops.push(() => window.removeEventListener('storage', onStorage));
+    this.#stops.push(onPrefChange('videoOwners', () => (this.owners = loadOwners())));
     await Promise.all([this.refreshStatus(false), this.refreshList()]);
   }
 
@@ -135,11 +126,8 @@ export class VideoLibrary {
     const next = loadOwners();
     change(next);
     this.owners = next;
-    try {
-      localStorage.setItem(OWNERS_KEY, JSON.stringify(next));
-    } catch {
-      // 存不了只影響下次開啟時的歸屬篩選。
-    }
+    // 存不了只影響下次開啟時的歸屬篩選。
+    writePrefJson('videoOwners', next);
   }
 
   /** 這部影片屬於這份譜面嗎。 */

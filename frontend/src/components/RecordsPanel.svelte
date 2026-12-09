@@ -5,6 +5,7 @@
   import Popover from './Popover.svelte';
   import Dropdown from './Dropdown.svelte';
   import OverallMemoDialog from './OverallMemoDialog.svelte';
+  import { readPrefJson, writePrefJson } from '../lib/prefs';
   import {
     TAG_COLORS,
     cleanName,
@@ -49,22 +50,18 @@
   ];
   /** 'all' 全部、'none' 未分類，其餘為資料夾 id。 */
   type FolderView = string;
-  const VIEW_KEY = 'maimotion.records.view';
 
   function readView(): { folder: FolderView; sort: SortKey; tags: string[]; hidden: string[] } {
     const names = (value: unknown) =>
       Array.isArray(value) ? value.filter((tag): tag is string => typeof tag === 'string') : [];
-    try {
-      const raw = JSON.parse(localStorage.getItem(VIEW_KEY) ?? '{}') as Record<string, unknown>;
-      return {
-        folder: typeof raw.folder === 'string' ? raw.folder : 'all',
-        sort: SORTS.some((item) => item.id === raw.sort) ? (raw.sort as SortKey) : 'created-desc',
-        tags: names(raw.tags),
-        hidden: names(raw.hidden),
-      };
-    } catch {
-      return { folder: 'all', sort: 'created-desc', tags: [], hidden: [] };
-    }
+    const stored = readPrefJson('recordsView');
+    const raw = (stored && typeof stored === 'object' ? stored : {}) as Record<string, unknown>;
+    return {
+      folder: typeof raw.folder === 'string' ? raw.folder : 'all',
+      sort: SORTS.some((item) => item.id === raw.sort) ? (raw.sort as SortKey) : 'created-desc',
+      tags: names(raw.tags),
+      hidden: names(raw.hidden),
+    };
   }
 
   const initial = readView();
@@ -76,12 +73,8 @@
   let query = $state('');
 
   $effect(() => {
-    const value = JSON.stringify({ folder: folderView, sort: sortKey, tags: tagFilter, hidden: hiddenTags });
-    try {
-      localStorage.setItem(VIEW_KEY, value);
-    } catch {
-      // 只是方便下次開啟，寫不進去不影響使用。
-    }
+    // 只是方便下次開啟，寫不進去不影響使用。
+    writePrefJson('recordsView', { folder: folderView, sort: sortKey, tags: tagFilter, hidden: hiddenTags });
   });
 
   // 資料夾或標籤被刪掉、改名後，檢視回到仍存在的項目。
@@ -151,7 +144,7 @@
     const compare: Record<SortKey, (a: ChartRecord, b: ChartRecord) => number> = {
       'created-desc': byCreated,
       'created-asc': (a, b) => a.createdAt - b.createdAt,
-      opened: (a, b) => (b.openedAt ?? 0) - (a.openedAt ?? 0) || byCreated(a, b),
+      opened: (a, b) => (records.opened[b.id] ?? 0) - (records.opened[a.id] ?? 0) || byCreated(a, b),
       name: (a, b) => collator.compare(recordTitle(a), recordTitle(b)) || byCreated(a, b),
       level: (a, b) => recordTopLevel(b) - recordTopLevel(a) || byCreated(a, b),
       labeled: (a, b) => recordLabeled(b) - recordLabeled(a) || byCreated(a, b),

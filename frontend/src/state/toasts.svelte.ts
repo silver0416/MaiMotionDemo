@@ -2,6 +2,9 @@ import type { IconName } from '../components/Icon.svelte';
 
 export type ToastTone = 'busy' | 'ok' | 'warn' | 'error' | 'info';
 
+/** 通知上方的示意圖（Toaster 依名稱挑元件）。 */
+export type ToastArt = 'slide-to-cloud';
+
 export interface ToastAction {
   label: string;
   /** 預設是重新整理圖示。 */
@@ -23,6 +26,8 @@ export interface Toast {
   keepBody?: boolean;
   /** 通知上的開關（畫成 switch，一個一列），例：精簡模式介紹上的「詳細模式」。 */
   toggles?: ToastToggle[];
+  /** 通知上方滿版的示意圖；下面的文字與按鈕照常。 */
+  art?: ToastArt;
 }
 
 export interface ToastToggle {

@@ -6,6 +6,7 @@ mod handcam;
 mod majdata;
 mod plugins;
 mod self_update;
+mod sync;
 mod update;
 mod video;
 mod wiki;
@@ -363,6 +364,7 @@ fn main() {
     let handcam_client = handcam::build_client().expect("Failed to initialize model HTTP client");
     let self_update_client =
         self_update::build_client().expect("Failed to initialize update download HTTP client");
+    let sync_client = sync::build_client().expect("Failed to initialize cloud sync HTTP client");
     let previous = self_update::previous_from_args(std::env::args());
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
@@ -371,8 +373,16 @@ fn main() {
             video::commands::allow_videos(app.handle());
             Ok(())
         })
-        // 主視窗關閉時一併關掉影片視窗，程式才會結束。
+        // 主視窗關閉時一併關掉影片視窗，程式才會結束。開著雲端同步時先等最後一輪送完（最多 5 秒）。
         .on_window_event(|window, event| {
+            if window.label() == "main" {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    use tauri::Manager;
+                    if sync::hold_close(window.app_handle()) {
+                        api.prevent_close();
+                    }
+                }
+            }
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
                 use tauri::Manager;
                 if let Some(video) = window
@@ -395,6 +405,7 @@ fn main() {
             self_update_client,
             previous,
         ))
+        .manage(sync::SyncState::new(sync_client))
         .invoke_handler(tauri::generate_handler![
             analyze_chart,
             evaluate_annotation,
@@ -442,7 +453,17 @@ fn main() {
             plugins::commands::plugin_remove,
             plugins::commands::plugin_panel,
             plugins::commands::plugin_run,
-            plugins::commands::plugin_cancel
+            plugins::commands::plugin_cancel,
+            sync::sync_status,
+            sync::sync_login,
+            sync::sync_login_cancel,
+            sync::sync_login_paste,
+            sync::sync_logout,
+            sync::sync_changes,
+            sync::sync_read,
+            sync::sync_write,
+            sync::sync_set_active,
+            sync::sync_close_ready
         ])
         .run(tauri::generate_context!())
         .expect("Failed to run MaiMotionDemo");

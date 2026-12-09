@@ -13,6 +13,7 @@
     searchCharts,
   } from '../lib/api';
   import { hashText } from '../lib/db';
+  import { readPref, writePref } from '../lib/prefs';
   import { segmented } from '../lib/segmented';
   import {
     WIKI_DIFFICULTIES,
@@ -77,7 +78,6 @@
     { id: 'wiki', label: 'simai Wiki' },
   ];
   const SOURCE_LABEL: Record<Source, string> = { wiki: 'simai Wiki', adx: 'adxdls' };
-  const SOURCE_KEY = 'maimotion.chartSource';
   const DIFFICULTY_SHORT: Record<WikiDifficultyKey, string> = {
     easy: 'EAS',
     basic: 'BAS',
@@ -172,20 +172,13 @@
   });
 
   function initialSource(): Source {
-    try {
-      return localStorage.getItem(SOURCE_KEY) === 'wiki' ? 'wiki' : 'adx';
-    } catch {
-      return 'adx';
-    }
+    return readPref('chartSource') === 'wiki' ? 'wiki' : 'adx';
   }
 
   function choose(source: Source) {
     preferred = source;
-    try {
-      localStorage.setItem(SOURCE_KEY, source);
-    } catch {
-      // 無法保存就只在這次生效。
-    }
+    // 無法保存就只在這次生效。
+    writePref('chartSource', source);
   }
 
   /**

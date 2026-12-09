@@ -7,6 +7,7 @@
   import DownloadError from './DownloadError.svelte';
   import { openExternalUrl } from '../lib/api';
   import { formatClock, formatDelta } from '../lib/format';
+  import { readPrefJson, writePrefJson } from '../lib/prefs';
   import {
     fileSource,
     releaseFileSource,
@@ -41,7 +42,6 @@
     land: boolean;
   }
 
-  const CUE_KEY = 'maimotion.video-cue.v1';
   const DEFAULT_CUE: CueSettings = { mode: 'segment', pre: 0.4, post: 0.3, rate: 0.5, land: true };
   /** 與主視窗相同的倍率選項；兩邊共用同一個倍率。 */
   const RATES = [0.25, 0.5, 1, 2];
@@ -68,7 +68,7 @@
 
   function loadCue(): CueSettings {
     try {
-      const raw = JSON.parse(localStorage.getItem(CUE_KEY) ?? 'null') as Partial<CueSettings> | null;
+      const raw = readPrefJson('videoCue') as Partial<CueSettings> | null;
       if (raw && typeof raw === 'object') {
         const number = (value: unknown, fallback: number, min: number, max: number) =>
           typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
@@ -145,12 +145,8 @@
   });
 
   $effect(() => {
-    const value = $state.snapshot(cue);
-    try {
-      localStorage.setItem(CUE_KEY, JSON.stringify(value));
-    } catch {
-      // 無法保存只影響下次開啟的預設值。
-    }
+    // 無法保存只影響下次開啟的預設值。
+    writePrefJson('videoCue', $state.snapshot(cue));
   });
 
   $effect(() => {

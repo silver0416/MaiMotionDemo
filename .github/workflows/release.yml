@@ -131,6 +131,12 @@ jobs:
           echo "GSTREAMER_PLUGINS_DIR=$dst" >> "$GITHUB_ENV"
 
       - name: Build AppImage and deb
+        # 雲端同步的用戶端設定（src-tauri/build.rs 讀）；沒設定的話這份建置沒有雲端同步。
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          DROPBOX_APP_KEY: ${{ secrets.DROPBOX_APP_KEY }}
+          MICROSOFT_CLIENT_ID: ${{ secrets.MICROSOFT_CLIENT_ID }}
         run: >
           npm run tauri build --
           --bundles appimage,deb
@@ -224,6 +230,11 @@ jobs:
       - run: npm ci
 
       - name: Build universal .app
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          DROPBOX_APP_KEY: ${{ secrets.DROPBOX_APP_KEY }}
+          MICROSOFT_CLIENT_ID: ${{ secrets.MICROSOFT_CLIENT_ID }}
         run: >
           npm run tauri build --
           --target universal-apple-darwin

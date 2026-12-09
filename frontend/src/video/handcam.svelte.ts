@@ -6,9 +6,10 @@ import { boardFromRing, runJob, type JobProgress, type JobResult, type RingPoint
 import { apply, invert, type Vec2 } from '../lib/handcam/homography';
 import { loadDevFiles, loadInstalled, loadPicked, modelApi, type ModelProgress, type ModelStatus } from '../lib/handcam/models';
 import type { PoseFiles } from '../lib/handcam/pose';
+import { readPrefJson, writePrefJson } from '../lib/prefs';
 import { listenEvent, type HandcamMark, type HandcamNoteData, type VideoLink } from '../lib/video';
 
-const RING_KEY = 'maimotion.handcam-ring.v1';
+// 盤面框存在 localStorage（lib/prefs.ts 的 handcamRing）；本機檔案的盤面框只存在本機。
 
 export type Phase = 'idle' | 'marking' | 'loading-notes' | 'running' | 'done';
 
@@ -26,12 +27,8 @@ function videoKey(link: VideoLink | null): string | null {
 }
 
 function readSaved(): Record<string, SavedRing> {
-  try {
-    const raw = JSON.parse(localStorage.getItem(RING_KEY) ?? '{}') as unknown;
-    return raw && typeof raw === 'object' ? (raw as Record<string, SavedRing>) : {};
-  } catch {
-    return {};
-  }
+  const raw = readPrefJson('handcamRing');
+  return raw && typeof raw === 'object' ? (raw as Record<string, SavedRing>) : {};
 }
 
 export class Handcam {
@@ -196,11 +193,8 @@ export class Handcam {
     if (!this.key || this.referenceTime === null) return;
     const all = readSaved();
     all[this.key] = { time: this.referenceTime, points: $state.snapshot(this.ring) as (Vec2 | null)[] };
-    try {
-      localStorage.setItem(RING_KEY, JSON.stringify(all));
-    } catch {
-      // 存不了就只在這次有效。
-    }
+    // 存不了就只在這次有效。
+    writePrefJson('handcamRing', all);
   }
 
   startMarking(time: number): void {

@@ -10,6 +10,8 @@
  * 所有函式在資料庫無法開啟時都不丟例外，讓應用退回只存在記憶體的模式。
  */
 
+import { ORGANIZE_OBJECT, SETTINGS_OBJECT, noteChange, recordObject } from './sync/changes';
+
 const DB_NAME = 'maimotion';
 const DB_VERSION = 1;
 const EVALUATION_DB_NAME = 'maimotion-evaluations';
@@ -110,8 +112,19 @@ export async function dbGet<T>(store: string, key: IDBValidKey): Promise<T | und
   }
 }
 
+/**
+ * 要跨裝置同步的寫入，當下通知同步引擎（lib/sync/changes.ts）：紀錄、settings 的 'app'（參數與顯示設定）
+ * 與 'records.organize'（資料夾與標籤）。其餘（快取、開啟時間、錯誤紀錄等）只存在本機。
+ */
+function noteSyncedWrite(store: string, key: unknown): void {
+  if (store === STORE_RECORDS && typeof key === 'string') noteChange(recordObject(key));
+  else if (store === STORE_SETTINGS && key === 'app') noteChange(SETTINGS_OBJECT);
+  else if (store === STORE_SETTINGS && key === 'records.organize') noteChange(ORGANIZE_OBJECT);
+}
+
 /** 寫入一筆；out-of-line key 的 store（settings）要給 key。 */
 export async function dbPut(store: string, value: unknown, key?: IDBValidKey): Promise<boolean> {
+  noteSyncedWrite(store, key ?? (value as { id?: unknown } | null)?.id);
   const db = await openDb(store);
   if (!db) return false;
   try {
@@ -124,15 +137,19 @@ export async function dbPut(store: string, value: unknown, key?: IDBValidKey): P
   }
 }
 
-export async function dbDelete(store: string, key: IDBValidKey): Promise<void> {
+/** 回傳有沒有刪成功（雲端同步套回別台的刪除時要知道）。 */
+export async function dbDelete(store: string, key: IDBValidKey): Promise<boolean> {
+  noteSyncedWrite(store, key);
   const db = await openDb(store);
-  if (!db) return;
+  if (!db) return false;
   try {
     const tx = db.transaction(store, 'readwrite');
     tx.objectStore(store).delete(key);
     await finished(tx);
+    return true;
   } catch {
     // 刪除失敗只會留下孤兒資料，不影響使用。
+    return false;
   }
 }
 

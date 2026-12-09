@@ -38,7 +38,9 @@ if (isVideoWindow()) {
       import('./state/records.svelte'),
       import('./state/session.svelte'),
     ]);
-    (window as unknown as Record<string, unknown>).__maimotionDev = { session, records, annotation, playback };
+    // startSync：用記憶體裡的假雲端跑即時同步（lib/sync/dev.ts），只在開發模式驗證同步用。
+    const startSync = async (autoStart = true) => (await import('./lib/sync/dev')).startDevSync(autoStart);
+    (window as unknown as Record<string, unknown>).__maimotionDev = { session, records, annotation, playback, startSync };
   }
 
   mount(App, { target });

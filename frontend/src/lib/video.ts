@@ -3,6 +3,7 @@
 
 import { isDesktop } from './api';
 import { defragment } from './fmp4';
+import { readPrefJson, writePrefJson } from './prefs';
 
 /** 標註草稿記錄的影片連結。 */
 export interface VideoLink {
@@ -185,7 +186,7 @@ export function sameVideo(a: VideoLink | undefined | null, b: VideoLink | undefi
 
 // ---- 對齊記憶：同一份譜面配同一部影片，換過影片、解除連結或紀錄刪掉重加後，選回來都沿用上次的對齊。
 
-const ALIGN_KEY = 'maimotion.video-align.v1';
+/** 存在 localStorage（lib/prefs.ts 的 videoAlign）；本機檔案的對齊只存在本機。 */
 const ALIGN_LIMIT = 500;
 
 interface Alignment {
@@ -200,12 +201,8 @@ function videoKey(link: VideoLink): string | null {
 }
 
 function readAlignments(): Record<string, Alignment> {
-  try {
-    const data: unknown = JSON.parse(localStorage.getItem(ALIGN_KEY) ?? '{}');
-    return typeof data === 'object' && data !== null ? (data as Record<string, Alignment>) : {};
-  } catch {
-    return {};
-  }
+  const data = readPrefJson('videoAlign');
+  return typeof data === 'object' && data !== null ? (data as Record<string, Alignment>) : {};
 }
 
 /** 記下這份譜面（原文雜湊）配這部影片的對齊；超過上限時丟掉最舊的。 */
@@ -222,11 +219,8 @@ export function rememberAlignment(chartHash: string, link: VideoLink): void {
     ids.sort((a, b) => (all[a].at ?? 0) - (all[b].at ?? 0));
     for (const old of ids.slice(0, ids.length - ALIGN_LIMIT)) delete all[old];
   }
-  try {
-    localStorage.setItem(ALIGN_KEY, JSON.stringify(all));
-  } catch {
-    // 存不了就只是下次要重新對齊。
-  }
+  // 存不了就只是下次要重新對齊。
+  writePrefJson('videoAlign', all);
 }
 
 /** 還沒對齊的連結補上記住的對齊；沒有記錄時原樣回傳。 */

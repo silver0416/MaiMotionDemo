@@ -5,6 +5,7 @@
   import MajdataSearchPanel from './MajdataSearchPanel.svelte';
   import WikiSearchPanel from './WikiSearchPanel.svelte';
   import { reducedMotion } from '../lib/press';
+  import { readPref, writePref } from '../lib/prefs';
 
   interface Props {
     open: boolean;
@@ -18,14 +19,8 @@
     { id: 'wiki', label: 'simai Wiki・adxdls' },
     { id: 'majdata', label: 'Majdata' },
   ];
-  const TARGET_KEY = 'maimotion.searchTarget';
-
   function initialTarget(): Target {
-    try {
-      return localStorage.getItem(TARGET_KEY) === 'majdata' ? 'majdata' : 'wiki';
-    } catch {
-      return 'wiki';
-    }
+    return readPref('searchTarget') === 'majdata' ? 'majdata' : 'wiki';
   }
 
   let dialog: HTMLDialogElement | null = $state(null);
@@ -104,11 +99,8 @@
   function selectTarget(next: Target) {
     if (locked || target === next) return;
     target = next;
-    try {
-      localStorage.setItem(TARGET_KEY, next);
-    } catch {
-      // 無法寫入時只是下次不記得上次的目標。
-    }
+    // 無法寫入時只是下次不記得上次的目標。
+    writePref('searchTarget', next);
     void activateCurrent();
   }
 

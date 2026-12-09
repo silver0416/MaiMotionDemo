@@ -2,6 +2,8 @@
   import { untrack } from 'svelte';
   import Icon, { type IconName } from './Icon.svelte';
   import PluginSection from './PluginSection.svelte';
+  import CloudSyncSection from './CloudSyncSection.svelte';
+  import { cloudSync } from '../state/cloudSync.svelte';
   import PluginSelectDialog from './PluginSelectDialog.svelte';
   import { plugins } from '../state/plugins.svelte';
   import { appVersion, clearWikiCache, wikiCacheInfo, type WikiCacheInfo } from '../lib/api';
@@ -36,13 +38,14 @@
 
   let { open = $bindable() }: Props = $props();
 
-  type Section = 'about' | 'appearance' | 'errors' | 'video' | 'export' | 'plugins' | 'data';
+  type Section = 'about' | 'appearance' | 'errors' | 'video' | 'export' | 'plugins' | 'sync' | 'data';
   const SECTIONS: { id: Section; label: string; icon: IconName; desktop?: boolean }[] = [
     { id: 'about', label: '版本與更新', icon: 'info' },
     { id: 'appearance', label: '外觀', icon: 'palette' },
     { id: 'video', label: '影片同步', icon: 'video', desktop: true },
     { id: 'export', label: '匯出', icon: 'download', desktop: true },
     { id: 'plugins', label: '外掛', icon: 'plug', desktop: true },
+    { id: 'sync', label: '雲端同步', icon: 'cloud', desktop: true },
     { id: 'data', label: '資料管理', icon: 'database' },
     { id: 'errors', label: '錯誤紀錄', icon: 'circle-alert' },
   ];
@@ -57,6 +60,15 @@
     // 換分類時取消還沒按第二次的危險操作。
     confirming = null;
   }
+
+  // 雲端同步的通知按了「前往查看」：切到雲端同步分類（App 會把設定頁打開）。
+  let seenSyncRequest = untrack(() => cloudSync.settingsRequest);
+  $effect(() => {
+    const request = cloudSync.settingsRequest;
+    if (request === seenSyncRequest) return;
+    seenSyncRequest = request;
+    untrack(() => pickSection('sync'));
+  });
 
   /** 外掛分類（只有桌面版）；Esc 與重新開啟時先收掉它還沒按第二次的確認。 */
   let pluginSection: PluginSection | null = $state(null);
@@ -300,6 +312,8 @@
       return;
     }
     working = true;
+    // 先停掉雲端同步、刪掉同步狀態（雲端上的資料不動），清空的本機才不會被當成「全部刪掉」送到其他裝置。
+    if (session.desktop) await cloudSync.forgetForReset();
     const ok = await dbClear(STORE_RECORDS, STORE_SETTINGS, STORE_ANALYSES, STORE_EVALUATIONS);
     // Wiki 快取不是使用者資料，清不掉也不擋住重設；下次清除暫存可再試。
     await clearWiki();
@@ -750,6 +764,10 @@
       <PluginSection bind:this={pluginSection} />
     {/if}
 
+    {#if section === 'sync' && session.desktop}
+      <CloudSyncSection />
+    {/if}
+
     {#if section === 'data'}
     <section class="block" aria-labelledby="settings-data">
       <div class="block-head">
@@ -793,7 +811,7 @@
           <div class="data-title">清除所有使用者資料</div>
           <p class="field-hint">
             刪除全部譜面紀錄（{records.items.length} 筆）、參數與顯示設定、錯誤紀錄、分析與比對暫存、Wiki 快取、欄寬等介面偏好，
-            回到第一次啟動的狀態。無法復原。
+            回到第一次啟動的狀態。無法復原。{#if cloudSync.connection}已連結的雲端同步也會中斷連結，雲端上的資料不會刪除。{/if}
           </p>
           {#if confirming === 'all'}
             <p class="field-error">再按一次「確定全部清除」才會執行，應用程式會重新載入。</p>

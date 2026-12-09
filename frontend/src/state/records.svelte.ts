@@ -11,6 +11,7 @@ import {
   dbPut,
   hashText,
 } from '../lib/db';
+import { withoutChangeNotes } from '../lib/sync/changes';
 
 /** 從 Majdata 匯入時記下的來源；id 是 Majdata 每次上傳唯一的 song id。 */
 export interface MajdataOrigin {
@@ -87,8 +88,7 @@ export interface ChartRecord {
   folder?: string;
   /** 標籤名稱（顏色在 Records.tags），依加入順序。 */
   tags?: string[];
-  /** 最後一次開啟的時間（epoch 毫秒）；舊紀錄沒有。 */
-  openedAt?: number;
+  // 最後開啟時間不放在紀錄裡（2026-12-09 起），見 Records.opened。
 }
 
 /** 譜面紀錄的資料夾，只有一層。 */
@@ -118,9 +118,27 @@ export function isTagColor(value: unknown): value is string {
 /** 資料夾與標籤清單存在 settings store 的這個鍵。 */
 const ORGANIZE_KEY = 'records.organize';
 
+/**
+ * 各紀錄最後開啟的時間（紀錄 id → epoch 毫秒）存在 settings store 的這個鍵，只存在本機、不跨裝置同步。
+ * 2026-12-09 以前是紀錄本身的 openedAt 欄位：每點開一次就整筆重寫，雲端同步時會變成每點一次就上傳一次
+ * （docs/CLOUD_SYNC.md）。讀到舊紀錄時搬過來並從紀錄拿掉。
+ */
+const OPENED_KEY = 'records.opened';
+
+function cleanOpened(value: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (typeof value !== 'object' || value === null) return out;
+  for (const [id, time] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof time === 'number' && Number.isFinite(time)) out[id] = time;
+  }
+  return out;
+}
+
 interface StoredOrganize {
   folders: RecordFolder[];
   tags: RecordTag[];
+  /** 重複但使用者選了「兩筆都留」的紀錄（lib/sync/duplicates.ts 的 pairKey），跟著雲端同步。 */
+  distinct?: string[];
 }
 
 /** 資料夾與標籤名稱：連續空白併成一個、去頭尾，最多 40 字。 */
@@ -313,19 +331,28 @@ export class Records {
   items = $state<ChartRecord[]>([]);
   folders = $state<RecordFolder[]>([]);
   tags = $state<RecordTag[]>([]);
+  /** 重複但要兩筆都留的紀錄（見 StoredOrganize.distinct） */
+  distinct = $state<string[]>([]);
   #activeId = $state<string | null>(null);
+  /** 各紀錄最後開啟的時間（排序「最近開啟」用），只存在本機；見 OPENED_KEY。 */
+  opened = $state<Record<string, number>>({});
 
-  /** 目前開啟的紀錄；切換時記下開啟時間（排序「最近開啟」用）。 */
+  /** 目前開啟的紀錄；切換時記下開啟時間。 */
   get activeId(): string | null {
     return this.#activeId;
   }
 
   set activeId(id: string | null) {
     this.#activeId = id;
-    if (id) this.#patch(id, { openedAt: Date.now() });
+    if (id) {
+      this.opened[id] = Date.now();
+      this.#saveOpened();
+    }
   }
   /** 資料庫讀取完成前清單是空的，畫面用來區分「載入中」與「沒有紀錄」。 */
   loaded = $state(false);
+  /** 紀錄是從資料庫讀出來的（讀不到資料庫時是 false：清單是空的，但不代表紀錄都刪了，雲端同步要停下來）。 */
+  storageOk = false;
 
   constructor() {
     void this.#load();
@@ -336,6 +363,9 @@ export class Records {
     // 讀取期間新建的資料夾與標籤保留在後面。
     this.folders = cleanFolders([...(organize?.folders ?? []), ...this.folders]);
     this.tags = cleanTagList([...(organize?.tags ?? []), ...this.tags]);
+    this.distinct = [
+      ...new Set([...(Array.isArray(organize?.distinct) ? organize.distinct : []), ...this.distinct]),
+    ].filter((key): key is string => typeof key === 'string');
     const stored = await dbGetAll<unknown>(STORE_RECORDS);
     let items = (stored ?? []).filter(isRecord);
     const legacy = loadLegacy();
@@ -356,6 +386,7 @@ export class Records {
         }
       }
     }
+    await this.#loadOpened(items);
     // 補齊舊紀錄缺少的原文雜湊。
     for (const record of items) {
       if (record.sourceHash) continue;
@@ -378,7 +409,40 @@ export class Records {
     // 讀取期間新增的紀錄保留在最前面。
     const added = this.items.filter((item) => !items.some((other) => other.id === item.id));
     this.items = [...added, ...items];
+    this.storageOk = stored !== null;
     this.loaded = true;
+  }
+
+  /**
+   * 讀回開啟時間；舊紀錄的 openedAt 先存進 OPENED_KEY，再從紀錄拿掉（順序不能反，中途中斷才不會弄丟）。
+   * 已經沒有對應紀錄的時間丟掉；讀取期間開啟過的以記憶體裡較新的為準。
+   */
+  async #loadOpened(items: ChartRecord[]): Promise<void> {
+    const loaded = cleanOpened(await dbGet<unknown>(STORE_SETTINGS, OPENED_KEY));
+    const legacy = items.filter((record) => 'openedAt' in record);
+    for (const record of legacy) {
+      const time = (record as { openedAt?: unknown }).openedAt;
+      if (typeof time === 'number' && Number.isFinite(time) && time > (loaded[record.id] ?? 0)) {
+        loaded[record.id] = time;
+      }
+    }
+    const known = new Set([...items.map((item) => item.id), ...this.items.map((item) => item.id)]);
+    const next: Record<string, number> = {};
+    for (const [id, time] of Object.entries(loaded)) if (known.has(id)) next[id] = time;
+    this.opened = { ...next, ...this.opened };
+    if (legacy.length === 0) {
+      if (Object.keys(next).length !== Object.keys(loaded).length) this.#saveOpened();
+      return;
+    }
+    if (!(await dbPut(STORE_SETTINGS, $state.snapshot(this.opened), OPENED_KEY))) return;
+    for (const record of legacy) {
+      delete (record as { openedAt?: unknown }).openedAt;
+      void dbPut(STORE_RECORDS, record);
+    }
+  }
+
+  #saveOpened(): void {
+    void dbPut(STORE_SETTINGS, $state.snapshot(this.opened), OPENED_KEY);
   }
 
   get(id: string | null): ChartRecord | null {
@@ -488,6 +552,8 @@ export class Records {
     this.items = [];
     this.folders = [];
     this.tags = [];
+    this.distinct = [];
+    this.opened = {};
     this.#activeId = null;
   }
 
@@ -504,7 +570,11 @@ export class Records {
   }
 
   #saveOrganize(): void {
-    void dbPut(STORE_SETTINGS, $state.snapshot({ folders: this.folders, tags: this.tags }), ORGANIZE_KEY);
+    void dbPut(
+      STORE_SETTINGS,
+      $state.snapshot({ folders: this.folders, tags: this.tags, distinct: this.distinct }),
+      ORGANIZE_KEY,
+    );
   }
 
   // ---- 資料夾 ----
@@ -695,17 +765,78 @@ export class Records {
     void dbPut(STORE_RECORDS, $state.snapshot(next));
   }
 
-  remove(id: string): void {
+  // ---- 雲端同步（lib/sync/local.svelte.ts）：套回別台的修改，寫入時不當成本機修改 ----
+
+  /**
+   * 套回同步來的紀錄（新增或取代）。原文已由呼叫端換好。
+   * 回傳有沒有寫進資料庫：沒寫進去要當成還沒套回，否則下次啟動資料庫裡的舊版會被當成本機修改送回雲端。
+   */
+  applySynced(record: ChartRecord): Promise<boolean> {
+    return withoutChangeNotes(() => this.replace(record));
+  }
+
+  /**
+   * 整筆換掉（沒有就新增）並寫回資料庫；是本機修改，會跟著同步（合併重複紀錄用）。
+   * 舊原文沒有其他紀錄使用時清掉它的分析快取。回傳有沒有寫進資料庫。
+   */
+  replace(record: ChartRecord): Promise<boolean> {
+    const index = this.items.findIndex((item) => item.id === record.id);
+    const oldHash = index >= 0 ? this.items[index].sourceHash : undefined;
+    for (const name of record.tags ?? []) this.#ensureTag(name);
+    if (index >= 0) this.items[index] = record;
+    else this.items = [...this.items, record].sort((a, b) => b.createdAt - a.createdAt);
+    const saved = dbPut(STORE_RECORDS, $state.snapshot(record));
+    if (oldHash && oldHash !== record.sourceHash && !this.items.some((item) => item.sourceHash === oldHash)) {
+      void dbDeleteAnalysesBySource(oldHash);
+    }
+    return saved;
+  }
+
+  /** 記下這一對重複紀錄兩筆都留，之後不再問。 */
+  markDistinct(key: string): void {
+    if (this.distinct.includes(key)) return;
+    this.distinct = [...this.distinct, key].sort();
+    this.#saveOrganize();
+  }
+
+  /** 把一個資料夾併進另一個（同名資料夾）：裡面的紀錄搬過去，再拿掉它。 */
+  mergeFolder(dropId: string, keepId: string): void {
+    this.moveTo(
+      this.items.filter((item) => item.folder === dropId).map((item) => item.id),
+      keepId,
+    );
+    this.folders = this.folders.filter((folder) => folder.id !== dropId);
+    this.#saveOrganize();
+  }
+
+  /** 套回同步來的刪除。回傳資料庫有沒有刪成功（理由同 applySynced）。 */
+  applySyncedRemoval(id: string): Promise<boolean> {
+    return withoutChangeNotes(() => this.remove(id));
+  }
+
+  /** 套回同步來的資料夾、標籤與「兩筆都留」的紀錄。 */
+  applySyncedOrganize(folders: RecordFolder[], tags: RecordTag[], distinct: string[]): void {
+    withoutChangeNotes(() => {
+      this.folders = folders;
+      this.tags = tags;
+      this.distinct = distinct;
+      this.#saveOrganize();
+    });
+  }
+
+  /** 刪掉一筆；回傳資料庫有沒有刪成功。 */
+  remove(id: string): Promise<boolean> {
     const target = this.get(id);
     this.items = this.items.filter((item) => item.id !== id);
     if (this.activeId === id) this.activeId = null;
-    void dbDelete(STORE_RECORDS, id);
+    const removed = dbDelete(STORE_RECORDS, id);
     // 比對暫存跟著紀錄（復原刪除時不會回來，和分析快取一樣重新比對即可）。
     void dbDeleteByIndex(STORE_EVALUATIONS, 'recordId', id);
     const hash = target?.sourceHash;
     if (hash && !this.items.some((item) => item.sourceHash === hash)) {
       void dbDeleteAnalysesBySource(hash);
     }
+    return removed;
   }
 }
 

@@ -36,9 +36,11 @@
   import { toasts } from './state/toasts.svelte';
   import { updateState } from './state/update.svelte';
   import { videoSync } from './state/videoSync.svelte';
+  import { cloudSync } from './state/cloudSync.svelte';
   import { showConciseIntroOnce } from './state/conciseIntro';
   import { showDiscDefaultsIntroOnce } from './state/discDefaultsIntro';
   import { showApproachIntroOnce } from './state/approachIntro';
+  import { showCloudSyncIntroOnce } from './state/cloudSyncIntro';
 
   type Tab = 'solution' | 'note' | 'config' | 'view' | 'annotate';
 
@@ -120,6 +122,19 @@
   let dialogOpen = $state(false);
   let searchOpen = $state(false);
   let settingsOpen = $state(false);
+
+  // 雲端同步（只有桌面版）：已經連結就開始即時同步；通知上按「前往查看」時打開設定頁（設定頁自己切到雲端同步分類）。
+  // 讀完連結狀態後，沒連結的人第一次開啟（新安裝或更新上來）跳一次介紹通知（見 state/cloudSyncIntro.ts）。
+  $effect(() => {
+    if (session.desktop) untrack(() => void cloudSync.init().then(showCloudSyncIntroOnce));
+  });
+  let seenSyncRequest = untrack(() => cloudSync.settingsRequest);
+  $effect(() => {
+    const request = cloudSync.settingsRequest;
+    if (request === seenSyncRequest) return;
+    seenSyncRequest = request;
+    settingsOpen = true;
+  });
   /** 指定時新增視窗以編輯模式打開這筆紀錄。 */
   let editingRecord = $state<ChartRecord | null>(null);
 

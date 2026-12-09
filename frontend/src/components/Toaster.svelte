@@ -1,7 +1,8 @@
 <script lang="ts">
   import { fly } from 'svelte/transition';
   import Icon, { type IconName } from './Icon.svelte';
-  import { toasts, type ToastTone } from '../state/toasts.svelte';
+  import SlideToCloudArt from './SlideToCloudArt.svelte';
+  import { toasts, type Toast, type ToastTone } from '../state/toasts.svelte';
 
   const TONE_ICON: Record<ToastTone, IconName> = {
     busy: 'loader',
@@ -20,9 +21,24 @@
   {#each toasts.items as toast (toast.id)}
     <div
       class="toast toast--{toast.tone}"
+      class:has-art={toast.art}
       role={toast.tone === 'error' || toast.tone === 'warn' ? 'alert' : 'status'}
       transition:fly={{ x: reduceMotion ? 0 : 24, duration: reduceMotion ? 0 : 180 }}
     >
+      {#if toast.art}
+        <!-- 有示意圖的通知：圖在上面滿版，下面的文字與按鈕和一般通知一樣。 -->
+        <div class="toast-art">
+          {#if toast.art === 'slide-to-cloud'}<SlideToCloudArt />{/if}
+        </div>
+        <div class="toast-row">{@render content(toast)}</div>
+      {:else}
+        {@render content(toast)}
+      {/if}
+    </div>
+  {/each}
+</section>
+
+{#snippet content(toast: Toast)}
       <span class="toast-icon">
         <Icon name={TONE_ICON[toast.tone]} size={16} spin={toast.tone === 'busy'} />
       </span>
@@ -73,9 +89,7 @@
           <Icon name="x" size={14} />
         </button>
       {/if}
-    </div>
-  {/each}
-</section>
+{/snippet}
 
 <style>
   .toaster {
@@ -106,6 +120,25 @@
     box-shadow: var(--shadow-pop);
     color: var(--c-text-strong);
     pointer-events: auto;
+  }
+
+  /* 有示意圖時：圖在上面，直接畫在通知的底色上（不另外墊底色）；文字列沿用一般通知的留白。 */
+  .toast.has-art {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    padding: 0;
+  }
+
+  .toast-art {
+    padding: 14px 14px 2px;
+  }
+
+  .toast-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 12px 8px 12px 14px;
   }
 
   .toast--ok {

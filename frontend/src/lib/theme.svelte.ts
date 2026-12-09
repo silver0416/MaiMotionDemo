@@ -6,8 +6,10 @@
  * 從舊版更新上來的人第一次開啟時會跳一則介紹（見 state/conciseIntro.ts）。
  *
  * 存在 localStorage：主視窗與影片同步視窗同源，啟動時同步讀取（避免先閃一次預設配色），
- * 並透過 storage 事件在兩個視窗之間同步。
+ * 並透過 storage 事件在兩個視窗之間同步。讀寫經過 lib/prefs.ts（跨裝置同步的偏好）。
  */
+
+import { onPrefChange, readPrefJson, writePrefJson } from './prefs';
 
 export type Appearance = 'system' | 'dark' | 'light';
 export type DarkPalette = 'classic' | 'neon' | 'ink';
@@ -55,27 +57,23 @@ export const APPEARANCES: readonly { id: Appearance; label: string }[] = [
   { id: 'light', label: '淺色' },
 ];
 
-const STORAGE_KEY = 'maimotion.theme.v1';
 /** help：詳細模式（顯示說明文字）。v1.2.0 起預設關掉＝精簡模式；舊存檔沒有這一項時也是精簡模式（使用者 2026-11-09 指定）。 */
 /** dark：深色配色預設是「預設」（classic，原本叫「現狀」）；2026-11-15 使用者指定，之前是機台霓虹。 */
 const DEFAULTS = { appearance: 'system' as Appearance, dark: 'classic' as DarkPalette, help: false };
 
 function load(): { appearance: Appearance; dark: DarkPalette; help: boolean } {
-  try {
-    const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null') as unknown;
-    if (raw && typeof raw === 'object') {
-      const { appearance, dark, help } = raw as Record<string, unknown>;
-      return {
-        appearance: APPEARANCES.some((item) => item.id === appearance)
-          ? (appearance as Appearance)
-          : DEFAULTS.appearance,
-        dark: DARK_PALETTES.some((item) => item.id === dark) ? (dark as DarkPalette) : DEFAULTS.dark,
-        help: typeof help === 'boolean' ? help : DEFAULTS.help,
-      };
-    }
-  } catch {
-    // 讀不到就用預設外觀。
+  const raw = readPrefJson('theme');
+  if (raw && typeof raw === 'object') {
+    const { appearance, dark, help } = raw as Record<string, unknown>;
+    return {
+      appearance: APPEARANCES.some((item) => item.id === appearance)
+        ? (appearance as Appearance)
+        : DEFAULTS.appearance,
+      dark: DARK_PALETTES.some((item) => item.id === dark) ? (dark as DarkPalette) : DEFAULTS.dark,
+      help: typeof help === 'boolean' ? help : DEFAULTS.help,
+    };
   }
+  // 讀不到就用預設外觀。
   return { ...DEFAULTS };
 }
 
@@ -118,14 +116,8 @@ class ThemeState {
   }
 
   private save() {
-    try {
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({ appearance: this.appearance, dark: this.dark, help: this.help }),
-      );
-    } catch {
-      // 無法保存時只影響下次啟動。
-    }
+    // 無法保存時只影響下次啟動。
+    writePrefJson('theme', { appearance: this.appearance, dark: this.dark, help: this.help });
   }
 
   /** 套到 <html>：data-palette 決定 tokens，color-scheme 讓原生捲軸與輸入元件跟著深淺，data-help 決定說明文字顯示與否。 */
@@ -141,8 +133,7 @@ class ThemeState {
   start() {
     this.apply();
     systemQuery?.addEventListener('change', (event) => (this.systemLight = event.matches));
-    window.addEventListener('storage', (event) => {
-      if (event.key !== STORAGE_KEY) return;
+    onPrefChange('theme', () => {
       const stored = load();
       this.appearance = stored.appearance;
       this.dark = stored.dark;

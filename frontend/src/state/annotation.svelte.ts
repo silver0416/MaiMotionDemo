@@ -50,6 +50,8 @@ import {
 } from '../lib/annotation';
 import { configEquals, projectConfig, withScoring, type ScoringChoice } from '../lib/contract';
 import { STORE_EVALUATIONS, dbDeleteKeys, dbGetAllByIndex, dbPut, hashText, quickHash, stableJson } from '../lib/db';
+import { onPrefChange, readPref, writePref } from '../lib/prefs';
+import { rebaseDraft } from '../lib/sync/format';
 import { recallAlignment, rememberAlignment, type HandcamMark, type VideoLink } from '../lib/video';
 import type {
   Confidence,
@@ -69,25 +71,7 @@ import { recordTitle, records, type ChartRecord } from './records.svelte';
 import { SCORING_REVISION, SOLVER_REVISION, session } from './session.svelte';
 import { toasts } from './toasts.svelte';
 
-const ANNOTATOR_KEY = 'maimotion.annotator.v1';
-const ADVANCE_KEY = 'maimotion.annotate-advance.v1';
 const SAVE_DELAY = 400;
-
-function readLocal(key: string): string | null {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-function writeLocal(key: string, value: string): void {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    // 無法保存只影響下次啟動的預設值。
-  }
-}
 
 /**
  * 換手照時間排好，從 first（開始滑的手）起依序交替，每次都換到另一隻手。
@@ -212,9 +196,9 @@ export class AnnotationStore {
   draft = $state<AnnotationDraft>(emptyDraft());
   /** 草稿屬於哪一筆紀錄；null 表示沒有開啟的紀錄。 */
   recordId = $state<string | null>(null);
-  annotator = $state(readLocal(ANNOTATOR_KEY) ?? '');
+  annotator = $state(readPref('annotator') ?? '');
   /** 標完一顆後自動跳到下一顆。 */
-  autoAdvance = $state(readLocal(ADVANCE_KEY) !== 'off');
+  autoAdvance = $state(readPref('annotateAdvance') !== 'off');
   filter = $state<ListFilter>('all');
 
   /** 目前紀錄的比對暫存，以 slot 為鍵（見 StoredEvaluation）；比對結果、進度與錯誤的 getter 在檔尾。 */
@@ -228,6 +212,14 @@ export class AnnotationStore {
   #switchToken = 0;
 
   #saveTimer: ReturnType<typeof setTimeout> | undefined;
+  /** 上次載入或寫回紀錄時的草稿；跟 draft 不同的部分是還沒存的修改（雲端同步套回時疊在上面）。 */
+  #saved: AnnotationDraft | null = null;
+
+  constructor() {
+    // 標註者名稱與自動跳下一顆是跨裝置同步的偏好：別的視窗或雲端同步改了就跟著換。
+    onPrefChange('annotator', () => (this.annotator = readPref('annotator') ?? ''));
+    onPrefChange('annotateAdvance', () => (this.autoAdvance = readPref('annotateAdvance') !== 'off'));
+  }
 
   /** 依時間排序的音符（同時音維持譜面順序）。 */
   ordered = $derived<Note[]>(
@@ -283,6 +275,7 @@ export class AnnotationStore {
     this.endPicking();
     this.draft = (record && cleanDraft(record.annotation)) ?? emptyDraft(record ? recordTitle(record) : '');
     if (record && !this.draft.title) this.draft.title = recordTitle(record);
+    this.#saved = $state.snapshot(this.draft) as AnnotationDraft;
     if (this.#syncAlignment()) this.#scheduleSave();
     // 比對暫存跟著紀錄走：先清掉上一筆的，再從資料庫讀這一筆的。
     // 上一筆還在跑的比對照樣寫進資料庫，只是不顯示在這一筆。
@@ -297,12 +290,12 @@ export class AnnotationStore {
 
   setAnnotator(name: string): void {
     this.annotator = name.trim();
-    writeLocal(ANNOTATOR_KEY, this.annotator);
+    writePref('annotator', this.annotator);
   }
 
   setAutoAdvance(on: boolean): void {
     this.autoAdvance = on;
-    writeLocal(ADVANCE_KEY, on ? 'on' : 'off');
+    writePref('annotateAdvance', on ? 'on' : 'off');
   }
 
   #touch(): void {
@@ -319,7 +312,22 @@ export class AnnotationStore {
     clearTimeout(this.#saveTimer);
     this.#saveTimer = undefined;
     if (!this.recordId || this.draft.updatedAt === 0) return;
-    records.setAnnotation(this.recordId, $state.snapshot(this.draft) as AnnotationDraft);
+    const draft = $state.snapshot(this.draft) as AnnotationDraft;
+    this.#saved = draft;
+    records.setAnnotation(this.recordId, structuredClone(draft));
+  }
+
+  /**
+   * 雲端同步改了目前開著的紀錄（lib/sync/local.svelte.ts 呼叫）：換上同步後的草稿，還沒存的修改疊在上面，
+   * 延遲中的存檔照常寫回。不換的話，編輯器下次存檔會把別台的修改蓋回去。
+   */
+  syncFromRecord(record: ChartRecord): void {
+    if (record.id !== this.recordId) return;
+    const theirs = cleanDraft(record.annotation) ?? emptyDraft(recordTitle(record));
+    if (!theirs.title) theirs.title = recordTitle(record);
+    const mine = $state.snapshot(this.draft) as AnnotationDraft;
+    this.draft = rebaseDraft(this.#saved ?? mine, mine, theirs, emptyDraft());
+    this.#saved = theirs;
   }
 
   // ---- 打法路線 ----
