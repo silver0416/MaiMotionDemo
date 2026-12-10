@@ -1,7 +1,7 @@
 ---
 title: 從原始碼建置
 description: 一般使用直接下載執行檔就好，這頁給的是想自己從原始碼執行或建置的人。
-order: 5
+order: 6
 keywords: [編譯, 原始碼, 開發, 自己建置, compile, build, Rust, cargo, Node.js, npm, Tauri, Vite, 開發版]
 ---
 
