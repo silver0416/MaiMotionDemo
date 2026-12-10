@@ -50,9 +50,9 @@ macOS 版沒有簽章，所以第一次要用這個方式開啟。
 
 ## Linux：AppImage 或 deb
 
-- **AppImage**：下載後先加上執行權限，再開啟。例如在終端機執行 `chmod +x MaiMotionDemo-*.AppImage`，或在檔案管理員的「內容／權限」裡勾選允許執行
-- **deb**：用系統的套件工具安裝
+- **AppImage**：下載後先加上執行權限，再開啟。例如在終端機執行 `chmod +x MaiMotionDemo-*.AppImage`，或在檔案管理員的「內容／權限」裡勾選允許執行。之後有新版可以直接在程式裡更新，新版會下載到同一個資料夾
+- **deb**：用系統的套件工具安裝，例如在終端機執行 `sudo apt install ./MaiMotionDemo-*.deb`，播放影片要用的套件會一起裝好。之後有新版可以直接在程式裡下載，安裝時輸入管理員密碼即可
 
 ## macOS 與 Linux 版的狀態
 
-macOS 與 Linux 版由 GitHub Actions 自動建置，**還沒有在實機上完整測試**。另外，程式內的自動更新目前只支援 Windows，其他平台有新版時要自己到[下載頁](/download)下載。遇到問題時，可以在「設定 → 錯誤紀錄」複製紀錄回報（見[遇到錯誤怎麼回報](/more/errors)）。
+macOS 與 Linux 版由 GitHub Actions 自動建置，**還沒有在實機上完整測試**。另外，程式內的自動更新支援 Windows 與 Linux（AppImage、deb），macOS 有新版時要自己到[下載頁](/download)下載。遇到問題時，可以在「設定 → 錯誤紀錄」複製紀錄回報（見[遇到錯誤怎麼回報](/more/errors)）。

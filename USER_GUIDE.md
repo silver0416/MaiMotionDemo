@@ -14,7 +14,7 @@
 - macOS：`-macos-universal.zip`，解壓後開啟。
 - Linux：`-linux-x64.AppImage`（加上執行權限後開啟）或 `.deb`。
 
-macOS 與 Linux 版由 GitHub Actions 自動建置，未簽章：macOS 第一次開啟請在 Finder 按右鍵選「打開」。程式內自動更新目前只支援 Windows，其他平台請自己到 GitHub 下載新版。細節見[下載與啟動](https://maimotiondemo.bapu.dev/start/install)。
+macOS 與 Linux 版由 GitHub Actions 自動建置，未簽章：macOS 第一次開啟請在 Finder 按右鍵選「打開」。程式內自動更新支援 Windows 與 Linux（AppImage、`.deb`，`.deb` 安裝時要輸入管理員密碼）；macOS 請自己到 GitHub 下載新版。細節見[下載與啟動](https://maimotiondemo.bapu.dev/start/install)。
 
 ### 第一次播放
 
