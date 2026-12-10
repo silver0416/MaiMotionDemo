@@ -434,15 +434,14 @@
         <dd>
           {SCORING_LABEL} <span class="muted mono">{SCORING_V3}・schema {SCHEMA_VERSION}</span>
         </dd>
-        <!-- CC BY-SA 4.0 要求標出處與改作（frontend/src/assets/cloud/SOURCES.md），不加 .help，精簡模式也要看得到。 -->
+        <!-- CC BY-SA 4.0 最少要有作者、授權（附連結）與「已修改」三樣，不能再縮（frontend/src/assets/cloud/SOURCES.md）；不加 .help，精簡模式也要看得到。 -->
         <dt>素材出處</dt>
         <dd>
           <span class="credit">
-            雲端同步介紹的雲朵取自
             <button class="linkish" onclick={() => void openExternalUrl('https://openmoji.org/')}>OpenMoji</button>（<button
               class="linkish"
               onclick={() => void openExternalUrl('https://creativecommons.org/licenses/by-sa/4.0/')}>CC BY-SA 4.0</button
-            >），並加上表情
+            >），已修改
           </span>
         </dd>
       </dl>
