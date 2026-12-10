@@ -32,6 +32,22 @@
     }
   },
   "bundle": {
-    "active": false
+    "active": false,
+    "category": "Utility",
+    "publisher": "silver0416",
+    "homepage": "https://maimotiondemo.bapu.dev",
+    "shortDescription": "Maimai hand motion visualizer",
+    "longDescription": "Turns simai charts into playable left and right hand motion animations on the maimai disc, compares hand assignment plans, and lines them up with hand-cam videos.",
+    "linux": {
+      "deb": {
+        "section": "utils",
+        "depends": [
+          "gstreamer1.0-plugins-good",
+          "gstreamer1.0-plugins-bad",
+          "gstreamer1.0-libav",
+          "gstreamer1.0-gl"
+        ]
+      }
+    }
   }
 }

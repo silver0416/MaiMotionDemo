@@ -153,12 +153,12 @@ jobs:
           cp "$DEB" "out/MaiMotionDemo-${TAG}-linux-x64.deb"
           ls -la out
 
-      # 上傳前先確認 AppImage：
-      # 1. 不能打包 libwayland-client，要用使用者系統上的版本（理由見上面的 linuxdeploy 步驟）。
-      # 2. 要附 GStreamer 外掛（理由見上面的外掛步驟）。
-      # 3. 在最舊（22.04）和最新（26.04）的 Ubuntu 容器裡打得開，而且 AppImage 與 .deb 版（系統的 WebKit）
-      #    都能用 App 在 Linux 的方式播影片（分段 mp4 改寫成一般 mp4、blob: 網址、preload="metadata"，
-      #    見 frontend/src/lib/video.ts；做法見 .github/appimage-check/check.sh）。
+      # 上傳前先確認 AppImage 與 .deb：
+      # 1. AppImage 不能打包 libwayland-client，要用使用者系統上的版本（理由見上面的 linuxdeploy 步驟）。
+      # 2. AppImage 要附 GStreamer 外掛（理由見上面的外掛步驟）。
+      # 3. 在最舊（22.04）和最新（26.04）的 Ubuntu 容器裡，AppImage 打得開；.deb 用 apt 只裝它宣告的
+      #    相依套件就裝得起來、打得開；兩者都能用 App 在 Linux 的方式播影片（分段 mp4 改寫成一般 mp4、
+      #    blob: 網址、preload="metadata"，見 frontend/src/lib/video.ts；做法見 .github/appimage-check/check.sh）。
       #    改寫分段 mp4 的程式直接取這次建置的 frontend/src/lib/fmp4.ts，用 tsc 編成測試頁用的 fmp4.js；
       #    加入這個檔案以前的 tag 沒有它，重建那些版本時這一步會失敗。
       - name: Check AppImage
@@ -167,6 +167,7 @@ jobs:
           npx tsc --ignoreConfig --target es2022 --module es2022 --lib es2022,dom --skipLibCheck \
             --outDir "$CHECK/media" frontend/src/lib/fmp4.ts
           cp "out/MaiMotionDemo-${TAG}-linux-x64.AppImage" "$CHECK/app.AppImage"
+          cp "out/MaiMotionDemo-${TAG}-linux-x64.deb" "$CHECK/app.deb"
           cd "$CHECK"
           ./app.AppImage --appimage-extract > /dev/null
           if find squashfs-root -name 'libwayland-client.so*' | grep .; then
@@ -183,7 +184,7 @@ jobs:
           for image in ubuntu:22.04 ubuntu:26.04; do
             echo "::group::$image"
             if ! docker run --rm -v "$CHECK:/work" -w /work "$image" bash /work/check.sh; then
-              echo "::error::AppImage check failed on $image"
+              echo "::error::AppImage / .deb check failed on $image"
               failed=1
             fi
             echo "::endgroup::"

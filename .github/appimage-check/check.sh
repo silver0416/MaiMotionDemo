@@ -4,13 +4,15 @@
 #    容器沒有 GPU，Mesa 用軟體繪圖；Ubuntu 26.04 上的中止發生在載入 Mesa 時，和有沒有 GPU 無關。
 # 2. AppImage 播得了影片：把 AppImage 解開，用 media-check 取代主程式後經由 AppRun 執行，
 #    以 AppImage 內附的 WebKit、GStreamer 與外掛跑 media.html（見 media-check.c）。
-# 3. .deb 版播得了影片：.deb 用系統的 WebKit 與 GStreamer，裝上一般桌面會有的 GStreamer 外掛後
-#    直接執行 media-check。
+# 3. .deb 裝得起來、打得開、播得了影片：用 apt 安裝 .deb，只裝它宣告的相依套件（不裝推薦套件），
+#    再用 Xvfb 開 25 秒，最後直接執行 media-check。.deb 用系統的 WebKit 與 GStreamer，
+#    影片要用的 GStreamer 外掛得寫在 Depends 裡（src-tauri/tauri.conf.json 的 bundle.linux.deb.depends），
+#    少寫的話這裡會失敗。
 # 影片檢查必要的只有 App 在 Linux 的做法（media.html 的 app：分段 mp4 改寫成一般 mp4、blob: 網址、
 # preload="metadata"），直接用 asset:// 的結果只記錄（WebKitGTK 不接受，記錄下來方便日後確認）。
 #
 # 用法：docker run --rm -v <資料夾>:/work -w /work ubuntu:26.04 bash /work/check.sh
-# <資料夾> 裡要有 app.AppImage、media-check（media-check.c 編好的程式），
+# <資料夾> 裡要有 app.AppImage、app.deb、media-check（media-check.c 編好的程式），
 # 以及 media/（media.html、fmp4.js 與測試影片）。
 set -eu
 
@@ -79,10 +81,27 @@ for variant in app asset; do
   play_videos appimage "$variant" env APPDIR=/tmp/squashfs-root squashfs-root/AppRun
 done
 
-echo "=== system WebKit and GStreamer (as the .deb uses)"
-apt-get install -y -qq --no-install-recommends gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
-  gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-gl > /dev/null
-dpkg-query -W -f '${Package} ${Version}\n' libwebkit2gtk-4.1-0 libgstreamer1.0-0
+echo "=== .deb: install with the packages it declares"
+dpkg-deb -f /work/app.deb Package Version Depends
+apt-get install -y -qq --no-install-recommends /work/app.deb > /dev/null
+dpkg-query -W -f '${Package} ${Version}\n' mai-motion-demo libwebkit2gtk-4.1-0 libgstreamer1.0-0
+
+# AppImage 那一份還開著，用執行檔的位置分辨：.deb 的主程式與 WebKit 都在 /usr 底下。
+echo "=== .deb: start the app"
+xvfb-run -a mai-motion-demo > /tmp/deb.log 2>&1 &
+sleep 25
+cat /tmp/deb.log
+if grep -q 'EGL_BAD\|Aborting' /tmp/deb.log; then
+  echo "::error::WebKit aborted (.deb)"
+  exit 1
+fi
+processes=$(for p in /proc/[0-9]*; do readlink "$p/exe" 2> /dev/null || true; done)
+if ! grep -qx /usr/bin/mai-motion-demo <<< "$processes" || ! grep -q '^/usr/lib/.*WebKitWebProcess' <<< "$processes"; then
+  echo "::error::the app did not start (.deb)"
+  exit 1
+fi
+
+echo "=== .deb: system WebKit and GStreamer"
 # 和 AppImage 分開的外掛清單快取（AppImage 的 GStreamer 寫在預設位置）
 for variant in app asset; do
   play_videos system "$variant" env GST_REGISTRY=/tmp/system-registry.bin /work/media-check
