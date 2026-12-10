@@ -230,6 +230,10 @@ fn command(program: &Path) -> Command {
         // Windows 的管線預設是系統語系編碼，影片標題會變亂碼。
         .env("PYTHONIOENCODING", "utf-8")
         .env("PYTHONUTF8", "1");
+    // 從 AppImage 執行時不把 AppImage 的環境變數與工作目錄帶給外部工具。
+    crate::platform::host_env(&mut command);
+    // 自成一個程序群組，取消或逾時時才能連子程序一起結束（見 kill_tree）。
+    crate::platform::own_process_group(&mut command);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -252,12 +256,8 @@ fn kill_tree(pid: u32) {
             .creation_flags(0x0800_0000)
             .status();
     }
-    #[cfg(not(windows))]
-    {
-        let _ = Command::new("kill")
-            .args(["-TERM", &pid.to_string()])
-            .status();
-    }
+    #[cfg(unix)]
+    crate::platform::kill_group(pid);
 }
 
 struct Output {
@@ -957,13 +957,22 @@ pub mod commands {
             let _ = window.set_focus();
             return Ok(());
         }
-        WebviewWindowBuilder::new(&app, WINDOW_LABEL, WebviewUrl::App("index.html".into()))
-            .title("影片同步比對 - MaiMotionDemo")
-            .inner_size(1120.0, 720.0)
-            .min_inner_size(640.0, 480.0)
-            .build()
-            .map(|_| ())
-            .map_err(|error| format!("無法開啟影片視窗：{error}"))
+        const SIZE: crate::platform::WindowSize = crate::platform::WindowSize {
+            width: 1120.0,
+            height: 720.0,
+            min_width: 640.0,
+            min_height: 480.0,
+        };
+        let window =
+            WebviewWindowBuilder::new(&app, WINDOW_LABEL, WebviewUrl::App("index.html".into()))
+                .title("影片同步比對 - MaiMotionDemo")
+                .inner_size(SIZE.width, SIZE.height)
+                .min_inner_size(SIZE.min_width, SIZE.min_height)
+                .build()
+                .map_err(|error| format!("無法開啟影片視窗：{error}"))?;
+        // Linux：照螢幕大小與文字縮放調整（其他平台不做事）。
+        crate::platform::fit_window(&window, SIZE);
+        Ok(())
     }
 
     #[tauri::command]

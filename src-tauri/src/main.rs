@@ -4,6 +4,7 @@ mod adx;
 mod chart_search;
 mod handcam;
 mod majdata;
+mod platform;
 mod plugins;
 mod self_update;
 mod sync;
@@ -284,6 +285,18 @@ fn app_distribution() -> String {
     update::distribution().to_string()
 }
 
+/// 這份程式的包裝方式：exe／appimage／deb／app／binary。更新的說明文字依此而定。
+#[tauri::command]
+fn app_package() -> String {
+    platform::package().as_str().to_string()
+}
+
+/// 用系統預設瀏覽器開啟 http(s) 網址。
+#[tauri::command]
+fn open_external(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    platform::open_url(&app, &url)
+}
+
 /// 檢查 GitHub Releases 是否有新版。離線或限流時回 Err，前端靜默處理。
 #[tauri::command]
 async fn check_update(
@@ -355,6 +368,15 @@ fn adx_cache_usage(app: &tauri::AppHandle) -> wiki::WikiCacheInfo {
     usage
 }
 
+/// 主視窗的大小，與 tauri.conf.json 的視窗設定相同（有測試比對）。
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const MAIN_WINDOW: platform::WindowSize = platform::WindowSize {
+    width: 1440.0,
+    height: 960.0,
+    min_width: 960.0,
+    min_height: 700.0,
+};
+
 fn main() {
     let majdata_client = majdata::build_client().expect("Failed to initialize Majdata HTTP client");
     let update_client = update::build_client().expect("Failed to initialize update HTTP client");
@@ -366,11 +388,21 @@ fn main() {
         self_update::build_client().expect("Failed to initialize update download HTTP client");
     let sync_client = sync::build_client().expect("Failed to initialize cloud sync HTTP client");
     let previous = self_update::previous_from_args(std::env::args());
+    let previous_version = self_update::previous_version_from_args(std::env::args());
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             video::commands::allow_videos(app.handle());
+            // Linux：主視窗照螢幕大小與文字縮放調整（數字與 tauri.conf.json 的視窗設定相同）。
+            #[cfg(target_os = "linux")]
+            {
+                use tauri::Manager;
+                platform::init_content_scale();
+                if let Some(window) = app.get_webview_window("main") {
+                    platform::fit_window(&window, MAIN_WINDOW);
+                }
+            }
             Ok(())
         })
         // 主視窗關閉時一併關掉影片視窗，程式才會結束。開著雲端同步時先等最後一輪送完（最多 5 秒）。
@@ -404,6 +436,7 @@ fn main() {
         .manage(self_update::SelfUpdateState::new(
             self_update_client,
             previous,
+            previous_version,
         ))
         .manage(sync::SyncState::new(sync_client))
         .invoke_handler(tauri::generate_handler![
@@ -415,6 +448,8 @@ fn main() {
             save_text_file,
             save_text_in_dir,
             app_distribution,
+            app_package,
+            open_external,
             check_update,
             release_notes,
             search_majdata_charts,
@@ -467,4 +502,26 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("Failed to run MaiMotionDemo");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn main_window_size_matches_the_config() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let window = &config["app"]["windows"][0];
+        let number = |key: &str| window[key].as_f64().unwrap();
+        assert_eq!(
+            MAIN_WINDOW,
+            platform::WindowSize {
+                width: number("width"),
+                height: number("height"),
+                min_width: number("minWidth"),
+                min_height: number("minHeight"),
+            }
+        );
+    }
 }

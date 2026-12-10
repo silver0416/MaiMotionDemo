@@ -301,7 +301,9 @@
           id: 'update-available',
           tone: 'info',
           title: `有新版本 v${info.latest}`,
-          body: '可以直接下載更新，完成後重新啟動就換成新版。',
+          body: updateState.installsPackage
+            ? '可以直接下載更新，安裝時需要輸入管理員密碼。'
+            : '可以直接下載更新，完成後重新啟動就換成新版。',
           sticky: true,
           action: { label: '下載更新', icon: 'download', run: () => void updateState.download() },
         });
@@ -311,10 +313,7 @@
         id: 'update-available',
         tone: 'info',
         title: `有新版本 v${info.latest}`,
-        body:
-          updateState.distribution === 'installed'
-            ? '請到 GitHub 下載新版安裝。'
-            : 'Portable 版請到 GitHub 下載新版 exe 取代舊檔。',
+        body: updateState.manualHint,
         action: { label: '前往下載', icon: 'download', run: () => void updateState.openDownload() },
       });
     })();

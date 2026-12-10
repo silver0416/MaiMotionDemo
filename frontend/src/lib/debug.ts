@@ -170,7 +170,7 @@ export interface VersionInfoInput {
   /** 桌面版的 App 版本（api.ts appVersion）；瀏覽器預覽改寫前端版本。 */
   appVersion: string;
   desktop: boolean;
-  /** 應用程式種類的顯示名稱（update.svelte.ts DISTRIBUTION_LABEL）。 */
+  /** 應用程式種類的顯示名稱（update.svelte.ts 的 distributionLabel）。 */
   distribution: string;
   /** 判定規則修訂（session.svelte.ts SOLVER_REVISION）。 */
   solverRevision: string;

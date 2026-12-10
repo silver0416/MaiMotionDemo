@@ -475,11 +475,19 @@ export interface ChartSearchPayload {
 
 /**
  * 建置發佈通路（Rust app_distribution，camelCase 前後一致都用小寫字串）。
- * - portable：免安裝單一 exe，只能導向 GitHub 下載
- * - installed：未來的安裝版，保留給 updater 全自動更新用
+ * - portable：免安裝的單一檔案（Windows 的 exe、Linux 的 AppImage、macOS 的 .app）；
+ *   Release 有對應的檔案時可以在程式內下載新版
+ * - installed：裝進系統的版本（Linux 的 .deb）；.deb 可以在程式內下載新版，再用管理員權限安裝
  * - dev：debug 建置；preview：瀏覽器預覽（沒有 Rust 核心）
  */
 export type AppDistribution = 'portable' | 'installed' | 'dev' | 'preview';
+
+/**
+ * 這份程式的包裝方式（Rust app_package），更新的說明文字依此而定。
+ * exe：Windows 單一執行檔；appimage、deb：Linux；app：macOS；binary：直接執行的執行檔（例如自己編譯的）；
+ * preview：瀏覽器預覽。
+ */
+export type AppPackage = 'exe' | 'appimage' | 'deb' | 'app' | 'binary' | 'preview';
 
 /** GitHub Releases 檢查結果（Rust check_update，camelCase）。 */
 export interface UpdateInfo {
@@ -510,6 +518,7 @@ export interface DownloadedUpdate {
 
 /** 這次是從哪個舊版更新過來的（Rust update_previous）。 */
 export interface PreviousVersion {
+  /** 舊版的檔案；Linux 的 .deb 更新沒有舊檔，是空字串 */
   path: string;
   /** 舊版的版本號（1.1.0）；讀不到時是 null，更新內容只列目前這一版 */
   version: string | null;

@@ -36,7 +36,7 @@
   import { appVersion } from '../lib/api';
   import { COMPARE_ALERT_TITLE, buildCompareReport, copyText, versionInfoLines, type CompareSpot } from '../lib/debug';
   import { formatClock } from '../lib/format';
-  import { DISTRIBUTION_LABEL, updateState } from '../state/update.svelte';
+  import { updateState } from '../state/update.svelte';
   import { noteLabel, stepLabel } from '../lib/notes';
   import { skippedPartLabel, skippedSpots } from '../lib/skipped';
   import { annotation, isStepDone, type ListFilter, type Step, type StepPart } from '../state/annotation.svelte';
@@ -975,7 +975,7 @@
       versionLines: versionInfoLines({
         appVersion: version,
         desktop: session.desktop,
-        distribution: DISTRIBUTION_LABEL[updateState.distribution],
+        distribution: updateState.label,
         solverRevision: SOLVER_REVISION,
         config: session.config,
       }),

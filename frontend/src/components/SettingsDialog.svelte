@@ -21,7 +21,7 @@
   import { reducedMotion } from '../lib/press';
   import { FAILURE_KIND_LABEL, errorLog } from '../state/errorLog.svelte';
   import { releaseNotes } from '../state/releaseNotes.svelte';
-  import { DISTRIBUTION_LABEL, updateState } from '../state/update.svelte';
+  import { updateState } from '../state/update.svelte';
   import { cacheEvents } from '../state/cacheEvents.svelte';
   import { records } from '../state/records.svelte';
   import { exportPrefs } from '../state/exportPrefs.svelte';
@@ -226,7 +226,7 @@
     return versionInfoLines({
       appVersion: version,
       desktop: session.desktop,
-      distribution: DISTRIBUTION_LABEL[updateState.distribution],
+      distribution: updateState.label,
       solverRevision: SOLVER_REVISION,
       config: session.config,
     }).join('\n');
@@ -416,7 +416,7 @@
         <dt>Build 號</dt>
         <dd>{BUILD_ID}</dd>
         <dt>應用程式種類</dt>
-        <dd>{DISTRIBUTION_LABEL[updateState.distribution]}</dd>
+        <dd>{updateState.label}</dd>
         <dt>建置時間</dt>
         <dd>{buildTime}</dd>
         <dt>判定規則修訂</dt>
@@ -470,17 +470,21 @@
         </p>
         {#if updateState.canSelfUpdate}
           {#if updateState.downloaded}
-            <p class="field-hint">
-              已下載到 {updateState.downloaded.fallback ? '「下載」資料夾' : '目前程式所在的資料夾'}（<span class="mono">{updateState.downloaded.name}</span>）。
-              重新啟動就會換成新版，舊版可以在新版開啟後刪除。
-            </p>
+            {#if updateState.installsPackage}
+              <p class="field-hint">已下載 <span class="mono">{updateState.downloaded.name}</span>。{updateState.readyHint}</p>
+            {:else}
+              <p class="field-hint">
+                已下載到 {updateState.downloaded.fallback ? '「下載」資料夾' : '目前程式所在的資料夾'}（<span class="mono">{updateState.downloaded.name}</span>）。
+                重新啟動就會換成新版，舊版可以在新版開啟後刪除。
+              </p>
+            {/if}
           {:else if updateState.downloading}
             <div class="update-progress" role="progressbar" aria-label="下載更新" aria-valuenow={updateState.percent} aria-valuemin={0} aria-valuemax={100}>
               <div class="update-progress-fill" style={`width:${updateState.percent}%`}></div>
             </div>
             <p class="field-hint mono">{updateState.percent}%</p>
           {:else}
-            <p class="field-hint help">會下載到目前程式所在的資料夾，完成後重新啟動就換成新版。</p>
+            <p class="field-hint help">{updateState.downloadHint}</p>
           {/if}
           {#if updateState.downloadError}
             <p class="field-error">{updateState.downloadError}</p>
@@ -488,7 +492,8 @@
           <div class="data-actions">
             {#if updateState.downloaded}
               <button class="btn btn--primary" onclick={() => void updateState.restart()} disabled={updateState.restarting}>
-                <Icon name="refresh-cw" />重新啟動並更新
+                <Icon name={updateState.restarting ? 'loader' : 'refresh-cw'} spin={updateState.restarting} />
+                {updateState.installsPackage ? (updateState.restarting ? '安裝中…' : '安裝並重新啟動') : '重新啟動並更新'}
               </button>
             {:else}
               <button class="btn btn--primary" onclick={() => void updateState.download()} disabled={updateState.downloading}>
@@ -501,11 +506,7 @@
             </button>
           </div>
         {:else}
-          {#if updateState.distribution === 'installed'}
-            <p class="field-hint">安裝版未來會支援自動更新；目前請先到 GitHub 下載新版安裝。</p>
-          {:else}
-            <p class="field-hint">請到 GitHub 下載新版 exe 取代舊檔即可。</p>
-          {/if}
+          <p class="field-hint">{updateState.manualHint}</p>
           <div class="data-actions">
             <button class="btn btn--primary" onclick={openUpdateDownload}>
               <Icon name="download" />前往下載 v{updateState.result.latest}

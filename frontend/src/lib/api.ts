@@ -6,6 +6,7 @@ import type {
   EvaluateRequest,
   EvaluateResponse,
   AppDistribution,
+  AppPackage,
   ChartSearchPayload,
   DownloadedUpdate,
   PreviousVersion,
@@ -143,13 +144,14 @@ export async function clearWikiCache(): Promise<WikiCacheInfo> {
 export const GUIDE_URL = 'https://maimotiondemo.bapu.dev';
 
 /**
- * 用系統預設瀏覽器開啟外部連結。
- * 桌面版經 opener plugin 開啟（不會讓 WebView 跳頁）；瀏覽器預覽用 window.open。
+ * 用系統預設瀏覽器開啟外部連結（只接受 http、https）。
+ * 桌面版交給 Rust 開啟（不會讓 WebView 跳頁；Linux 的 AppImage 要換回系統的環境變數，見 platform.rs）；
+ * 瀏覽器預覽用 window.open。
  */
 export async function openExternalUrl(url: string): Promise<void> {
   if (isDesktop()) {
-    const { openUrl } = await import('@tauri-apps/plugin-opener');
-    await openUrl(url);
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('open_external', { url });
     return;
   }
   window.open(url, '_blank', 'noopener,noreferrer');
@@ -190,6 +192,26 @@ export function appDistribution(): Promise<AppDistribution> {
   return distributionPromise;
 }
 
+let packagePromise: Promise<AppPackage> | null = null;
+
+/** 這份程式的包裝方式。桌面版問 Rust；瀏覽器預覽固定為 preview。問不到時當成直接執行的執行檔。 */
+export function appPackage(): Promise<AppPackage> {
+  if (!packagePromise) {
+    packagePromise = (async () => {
+      if (!isDesktop()) return 'preview';
+      try {
+        const { invoke } = await import('@tauri-apps/api/core');
+        const value = await invoke<string>('app_package');
+        if (value === 'exe' || value === 'appimage' || value === 'deb' || value === 'app') return value;
+        return 'binary';
+      } catch {
+        return 'binary';
+      }
+    })();
+  }
+  return packagePromise;
+}
+
 /**
  * 經由 Rust 檢查 GitHub Releases 是否有新版。只有桌面版可用。
  * 離線、限流或還沒有正式版時 reject 可讀字串，呼叫端自行決定是否靜默忽略。
@@ -199,13 +221,13 @@ export async function checkForUpdate(): Promise<UpdateInfo> {
   return await invoke<UpdateInfo>('check_update');
 }
 
-/** 下載新版執行檔到目前程式所在的資料夾（Portable 版限定）。進度見事件 update-download-progress。 */
+/** 下載新版：Windows 的 exe、Linux 的 AppImage 放到目前程式所在的資料夾，Linux 的 .deb 放到 App 的快取資料夾。進度見事件 update-download-progress。 */
 export async function downloadUpdate(asset: UpdateAsset): Promise<DownloadedUpdate> {
   const { invoke } = await import('@tauri-apps/api/core');
   return await invoke<DownloadedUpdate>('update_download', { asset });
 }
 
-/** 開啟下載好的新版並結束目前的程式。 */
+/** 開啟下載好的新版並結束目前的程式。Linux 的 .deb 會先安裝（等使用者輸入管理員密碼），取消時 reject「已取消安裝」。 */
 export async function restartToUpdate(): Promise<void> {
   const { invoke } = await import('@tauri-apps/api/core');
   await invoke('update_restart');

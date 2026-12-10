@@ -14,7 +14,6 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
-use tauri_plugin_opener::OpenerExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, watch};
@@ -214,9 +213,7 @@ pub async fn authorize(
             query.append_pair(key, value);
         }
     }
-    app.opener()
-        .open_url(url.as_str(), None::<&str>)
-        .map_err(|error| SyncError::other(format!("無法開啟瀏覽器：{error}")))?;
+    crate::platform::open_url(app, url.as_str()).map_err(SyncError::other)?;
 
     let code = if callback.redirect.is_some() {
         tokio::select! {

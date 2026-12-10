@@ -56,13 +56,20 @@ pub struct ReleaseNote {
 /// 只接受本專案 Release 的下載網址，避免被導去別處下載執行檔。
 pub const ASSET_URL_PREFIX: &str = "https://github.com/silver0416/MaiMotionDemo/releases/download/";
 
-/// 從 Release 的附件中找出這一版的 Windows x64 執行檔。
+/// 從 Release 的附件中找出這一版、這種包裝可以在程式內更新的檔案
+/// （Windows 的單一 exe、Linux 的 AppImage 與 .deb）。
 pub fn pick_asset(release: &serde_json::Value, version: &str) -> Option<UpdateAsset> {
-    if !cfg!(windows) {
-        return None;
-    }
+    pick_asset_with(release, version, crate::platform::package().asset_suffix()?)
+}
+
+/// `suffix`：附件檔名的結尾（`-windows-x64.exe`、`-linux-x64.AppImage`）。
+fn pick_asset_with(
+    release: &serde_json::Value,
+    version: &str,
+    suffix: &str,
+) -> Option<UpdateAsset> {
     let assets = release.get("assets")?.as_array()?;
-    let expected = format!("MaiMotionDemo-v{version}-windows-x64.exe");
+    let expected = format!("MaiMotionDemo-v{version}{suffix}");
     let parse = |asset: &serde_json::Value| -> Option<UpdateAsset> {
         let name = asset.get("name")?.as_str()?.to_string();
         let url = asset.get("browser_download_url")?.as_str()?.to_string();
@@ -87,21 +94,22 @@ pub fn pick_asset(release: &serde_json::Value, version: &str) -> Option<UpdateAs
     candidates
         .iter()
         .find(|asset| asset.name == expected)
-        .or_else(|| {
-            candidates
-                .iter()
-                .find(|asset| asset.name.ends_with("-windows-x64.exe"))
-        })
+        .or_else(|| candidates.iter().find(|asset| asset.name.ends_with(suffix)))
         .cloned()
 }
 
 /// 目前這份建置的發佈通路。
 /// - `dev`：debug 建置，不做更新提示
-/// - `portable`：免安裝單一 exe（目前預設），只能導向 GitHub 下載
-/// - `installed`：未來的安裝版，保留給 updater 全自動更新用
+/// - `portable`：免安裝的單一檔案（Windows 的 exe、Linux 的 AppImage、macOS 的 .app），
+///   有對應的附件時可以在程式內下載新版
+/// - `installed`：裝進系統的版本（Linux 的 .deb）；.deb 可以在程式內下載新版，再用管理員權限安裝
+///   （見 self_update.rs）
 pub fn distribution() -> &'static str {
     if cfg!(debug_assertions) {
         return "dev";
+    }
+    if crate::platform::package() == crate::platform::Package::Deb {
+        return "installed";
     }
     match option_env!("MAIMOTION_DISTRIBUTION") {
         Some("installed") => "installed",
@@ -164,16 +172,35 @@ pub async fn check(client: &Client) -> Result<UpdateInfo, String> {
         .unwrap_or("")
         .to_string();
     let asset = pick_asset(&release, &latest);
+    let ready = crate::platform::package()
+        .late_asset_suffix()
+        .is_none_or(|suffix| has_asset(&release, suffix));
     Ok(UpdateInfo {
         asset,
         current: current.clone(),
         latest: latest.clone(),
-        has_update: is_newer(&current_normalized, &latest),
+        has_update: ready && is_newer(&current_normalized, &latest),
         url,
         notes,
         published_at,
         distribution: distribution().to_string(),
     })
+}
+
+/// Release 裡有沒有檔名以 `suffix` 結尾的附件。Linux 與 macOS 的檔案是發布後才建置的（約十分鐘），
+/// 還沒附上時先不提示有新版，免得到了下載頁卻找不到檔案。
+fn has_asset(release: &serde_json::Value, suffix: &str) -> bool {
+    release
+        .get("assets")
+        .and_then(|assets| assets.as_array())
+        .is_some_and(|assets| {
+            assets.iter().any(|asset| {
+                asset
+                    .get("name")
+                    .and_then(|name| name.as_str())
+                    .is_some_and(|name| name.ends_with(suffix))
+            })
+        })
 }
 
 /// 從 `from`（不含）到 `to`（含）每一版的發布說明，新版在前。
@@ -449,31 +476,43 @@ mod tests {
     }
 
     #[test]
-    fn picks_this_versions_windows_asset() {
+    fn picks_this_versions_asset_for_the_package() {
+        let url = |name: &str| {
+            format!("https://github.com/silver0416/MaiMotionDemo/releases/download/v0.4.1/{name}")
+        };
         let release = serde_json::json!({
             "assets": [
-                {"name": "notes.txt", "browser_download_url": "https://github.com/silver0416/MaiMotionDemo/releases/download/v0.4.1/notes.txt", "size": 3},
+                {"name": "notes.txt", "browser_download_url": url("notes.txt"), "size": 3},
                 {"name": "MaiMotionDemo-v0.4.1-windows-x64.exe", "size": 100,
-                 "browser_download_url": "https://github.com/silver0416/MaiMotionDemo/releases/download/v0.4.1/MaiMotionDemo-v0.4.1-windows-x64.exe",
+                 "browser_download_url": url("MaiMotionDemo-v0.4.1-windows-x64.exe"),
                  "digest": "sha256:8AC1AFE1A1F0A593BE08E2E2FA310F0B7B8238EDAF0EA5EE5445FFED5663ED8C"},
-                {"name": "evil-windows-x64.exe", "size": 100, "browser_download_url": "https://example.com/evil-windows-x64.exe"}
+                {"name": "evil-windows-x64.exe", "size": 100, "browser_download_url": "https://example.com/evil-windows-x64.exe"},
+                {"name": "MaiMotionDemo-v0.4.1-linux-x64.deb", "size": 300,
+                 "browser_download_url": url("MaiMotionDemo-v0.4.1-linux-x64.deb")},
+                {"name": "MaiMotionDemo-v0.4.1-linux-x64.AppImage", "size": 200,
+                 "browser_download_url": url("MaiMotionDemo-v0.4.1-linux-x64.AppImage")}
             ]
         });
-        let asset = pick_asset(&release, "0.4.1");
-        if cfg!(windows) {
-            let asset = asset.unwrap();
-            assert_eq!(asset.name, "MaiMotionDemo-v0.4.1-windows-x64.exe");
-            assert_eq!(asset.size, 100);
-            assert_eq!(
-                asset.sha256.as_deref(),
-                Some("8ac1afe1a1f0a593be08e2e2fa310f0b7b8238edaf0ea5ee5445ffed5663ed8c")
-            );
-            // 其他網域的附件一律不接受。
-            let only_evil = serde_json::json!({"assets": [release["assets"][2].clone()]});
-            assert!(pick_asset(&only_evil, "0.4.1").is_none());
-        } else {
-            assert!(asset.is_none());
-        }
+        let asset = pick_asset_with(&release, "0.4.1", "-windows-x64.exe").unwrap();
+        assert_eq!(asset.name, "MaiMotionDemo-v0.4.1-windows-x64.exe");
+        assert_eq!(asset.size, 100);
+        assert_eq!(
+            asset.sha256.as_deref(),
+            Some("8ac1afe1a1f0a593be08e2e2fa310f0b7b8238edaf0ea5ee5445ffed5663ed8c")
+        );
+        let asset = pick_asset_with(&release, "0.4.1", "-linux-x64.AppImage").unwrap();
+        assert_eq!(asset.name, "MaiMotionDemo-v0.4.1-linux-x64.AppImage");
+        assert_eq!(asset.size, 200);
+        assert_eq!(asset.sha256, None);
+        // 其他網域的附件一律不接受。
+        let only_evil = serde_json::json!({"assets": [release["assets"][2].clone()]});
+        assert!(pick_asset_with(&only_evil, "0.4.1", "-windows-x64.exe").is_none());
+        // 這種包裝沒有附件（還沒建好，或這一版沒出）就不能在程式內更新。
+        let no_linux = serde_json::json!({"assets": [release["assets"][1].clone()]});
+        assert!(pick_asset_with(&no_linux, "0.4.1", "-linux-x64.AppImage").is_none());
+        assert!(has_asset(&release, "-linux-x64.deb"));
+        assert!(!has_asset(&no_linux, "-linux-x64.deb"));
+        assert!(!has_asset(&serde_json::json!({}), "-linux-x64.deb"));
     }
 
     fn release(tag: &str) -> serde_json::Value {

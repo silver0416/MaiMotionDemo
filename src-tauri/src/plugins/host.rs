@@ -235,6 +235,8 @@ impl Running {
 
 fn command(plugin: &Installed, data_dir: &Path) -> Command {
     let mut command = Command::new(&plugin.entry);
+    // 從 AppImage 執行時不把 AppImage 的環境變數帶給外掛（工作目錄在下面另外指定）。
+    crate::platform::host_env(&mut command);
     command
         .current_dir(&plugin.dir)
         .env("MMPLUGIN_PROTOCOL", PROTOCOL)
