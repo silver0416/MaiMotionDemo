@@ -57,7 +57,7 @@ export function showCloudSyncIntro(): void {
     id: TOAST_ID,
     tone: 'info',
     title: '試試雲端同步',
-    body: '跨裝置同步譜面紀錄、標註和設定。資料只會在你的裝置和你自己的雲端之間傳送。',
+    body: '跨裝置同步譜面紀錄、標注和設定。資料只會在你的裝置和你自己的雲端之間傳送。',
     keepBody: true,
     sticky: true,
     art: 'slide-to-cloud',

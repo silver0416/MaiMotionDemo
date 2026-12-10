@@ -65,13 +65,13 @@
 
   const PREF_LABEL: Record<string, string> = {
     'pref.theme': '外觀',
-    'pref.annotator': '標註者名稱',
+    'pref.annotator': '標注者名稱',
     'pref.annotateAdvance': '標完自動跳下一顆',
   };
 
   function heldTitle(object: SyncObject): string {
     if (object === SETTINGS_OBJECT) return '參數與顯示設定';
-    if (object === PREFS_OBJECT) return '外觀與標註者';
+    if (object === PREFS_OBJECT) return '外觀與標注者';
     return object;
   }
 
@@ -149,7 +149,7 @@
       這份建置沒有雲端同步。<span class="help">只有從 GitHub 下載的正式版能連結雲端；自行編譯的版本沒有雲端帳號的金鑰。</span>
     </p>
   {:else if cloudSync.phase === 'disconnected' || cloudSync.phase === 'connecting'}
-    <p class="small">跨裝置同步譜面紀錄、標註和設定。資料只會在你的裝置和你自己的雲端之間傳送。</p>
+    <p class="small">跨裝置同步譜面紀錄、標注和設定。資料只會在你的裝置和你自己的雲端之間傳送。</p>
     <div class="providers" role="group" aria-label="連結雲端">
       {#each cloudSync.providers as item (item)}
         {@const busy = connecting && cloudSync.connectingTo === item}
@@ -324,7 +324,7 @@
       <h3 id="settings-sync-duplicates">重複的譜面 <span class="muted mono">{cloudSync.duplicates.length}</span></h3>
     </div>
     <p class="field-hint help">
-      兩台裝置各自加入了同一份譜面，而且兩邊都標過。合併會把兩邊的標註放在一起，同一顆音符標得不一樣時用你選的那邊。
+      兩台裝置各自加入了同一份譜面，而且兩邊都標過。合併會把兩邊的標注放在一起，同一顆 Note 標得不一樣時用你選的那邊。
     </p>
     {#if cloudSync.duplicates.length > 1}
       <label class="check">
@@ -346,7 +346,7 @@
         </dl>
         <p class="field-hint">
           {#if question.reason === 'different-source'}
-            兩邊的譜面原文不一樣，只能留其中一邊的標註。
+            兩邊的譜面原文不一樣，只能留其中一邊的標注。
           {:else}
             有 {question.conflicts} 顆標得不一樣。
           {/if}
