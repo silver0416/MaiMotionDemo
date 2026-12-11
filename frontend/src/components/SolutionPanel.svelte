@@ -52,8 +52,18 @@
   });
   /** 部分解的總結提醒（「模型有 N 處走不下去…」）已由下方的略過清單說明，不在核心提醒重複。 */
   const isPartialWarning = (warning: string) => /^模型有 \d+ 處走不下去/.test(warning);
+  /**
+   * 核心每次都附上的作法說明（src/solver.rs 組 Solution 時的那一串：幾何近似、V2／V3 聲明、Slide 抄近、WiFi、
+   * 一手覆蓋兩條 Slide、相鄰兩鍵、掃屏、Touch Group…）不顯示（2026-12-10 使用者要求拿掉）。
+   * 只留這份結果真的發生的狀況：改用備用手掌半徑、照標注走不下去、放寬 Hold／Touch 等。
+   */
+  const METHOD_NOTE =
+    /^(?:單點與圓形手掌|Beam Search|直覺優先 V2|人類動作 V3|Slide 依判定區抄近|WiFi |部分同時出發的 Slide|部分星星重疊的 Slide|部分 Slide |部分同時的相鄰兩鍵|大型同時 Touch|部分 Touch 由 Touch Group)/;
+  const isMethodNote = (warning: string) => METHOD_NOTE.test(warning);
   const otherWarnings = $derived(
-    solution?.warnings.filter((warning) => !isTemotoWarning(warning) && !isPartialWarning(warning)) ?? [],
+    solution?.warnings.filter(
+      (warning) => !isTemotoWarning(warning) && !isPartialWarning(warning) && !isMethodNote(warning),
+    ) ?? [],
   );
 
   /** 部分解：模型走不下去、先略過不指派手的地方（同一刻算一處）。 */
