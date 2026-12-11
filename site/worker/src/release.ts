@@ -3,10 +3,13 @@
 // 來源依序：
 // 1. caches.default 裡還新鮮的那份（約 10 分鐘）；
 // 2. GitHub API releases/latest（未認證、通用 User-Agent、不帶任何使用者資訊）；
-// 3. API 失敗或被限流：有舊的就回舊的並標 stale: true（一分鐘後才再試 GitHub）；
-// 4. 沒有舊的：抓 github.com/…/releases/latest（不跟隨轉址），從 Location 取 tag，下載網址用檔名規則組出來（沒有大小、SHA-256）；
+// 3. API 失敗或被限流：抓 github.com/…/releases/latest（不跟隨轉址），從 Location 取最新的 tag：
+//    - 和舊資料同一版：回舊的（有大小與 SHA-256）並標 stale: true（一分鐘後才再試 GitHub）；
+//    - 有新版或沒有舊的：下載網址用檔名規則組出來（沒有大小、SHA-256），兩分鐘後再試 API；
+// 4. 轉址也失敗：有舊的就回舊的並標 stale: true；
 // 5. 都失敗：503 { ok: false }。
 // Workers 對外的 IP 是很多人共用的，未認證的 GitHub API 每個 IP 每小時 60 次，很容易被別人用完，所以第 3、4 步是常態而不是例外。
+// 第 3 步一定要先問轉址：以前 API 一失敗就直接回舊的，API 連續被限流時會一直停在舊版（2026-12，v1.4.0 發布一天後仍回 v1.3.4）。
 
 import {
   LATEST_API_URL,
@@ -133,14 +136,15 @@ async function refresh(origin: string, previous: Entry | null, ctx: ExecutionCon
     writeEntry(origin, entry, ctx);
     return entry;
   }
-  // API 不能用：有 API 來的舊資料就先回它（有大小與 SHA-256，比只有 tag 的完整）。
-  if (previous && previous.info.source === "api") {
-    const entry: Entry = { ...previous, retryAt: now + RETRY_MS, stale: true };
-    writeEntry(origin, entry, ctx);
-    return entry;
-  }
+  // API 不能用：先從轉址確認最新的 tag，不能只因為手上有舊資料就停在舊版。
   const partial = await fromRedirect();
   if (partial) {
+    // 舊資料就是最新版：回 API 來的那份（有大小與 SHA-256，比只有 tag 的完整）。
+    if (previous && previous.info.source === "api" && previous.info.tag === partial.tag) {
+      const entry: Entry = { ...previous, retryAt: now + RETRY_MS, stale: true };
+      writeEntry(origin, entry, ctx);
+      return entry;
+    }
     const entry: Entry = { info: partial, fetchedAt: now, retryAt: now + PARTIAL_FRESH_MS, stale: false };
     writeEntry(origin, entry, ctx);
     return entry;
