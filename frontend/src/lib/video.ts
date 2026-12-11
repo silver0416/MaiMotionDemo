@@ -4,6 +4,7 @@
 import { isDesktop } from './api';
 import { defragment } from './fmp4';
 import { readPrefJson, writePrefJson } from './prefs';
+import type { AnnotateShortcut } from './shortcuts';
 
 /** 標註草稿記錄的影片連結。 */
 export interface VideoLink {
@@ -433,8 +434,8 @@ export type ToMain =
   | { type: 'link'; link: VideoLink | null }
   /** 影片畫面對應的譜面時間（影片播放或拖曳時） */
   | { type: 'follow'; time: number }
-  /** 在影片視窗按的標註快捷鍵 */
-  | { type: 'key'; key: string; shiftKey: boolean }
+  /** 在影片視窗按的標注快捷鍵（動作，按鍵已在影片視窗照自訂的快捷鍵對好） */
+  | { type: 'shortcut'; action: AnnotateShortcut }
   | { type: 'step'; direction: 1 | -1 }
   /**
    * 在影片視窗操作播放：從 time 開始播（play，改由主視窗帶動），

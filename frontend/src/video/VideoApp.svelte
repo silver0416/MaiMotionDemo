@@ -8,6 +8,9 @@
   import { openExternalUrl } from '../lib/api';
   import { formatClock, formatDelta } from '../lib/format';
   import { readPrefJson, writePrefJson } from '../lib/prefs';
+  import { keymap } from '../lib/keymap.svelte';
+  import type { AnnotateShortcut, ShortcutId } from '../lib/shortcuts';
+  import Keys from '../components/Keys.svelte';
   import {
     fileSource,
     releaseFileSource,
@@ -659,45 +662,74 @@
     return ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable;
   }
 
+  /** 右側「快捷鍵」的提示（跟著設定裡改的快捷鍵；拿掉快捷鍵的那幾項不列）。 */
+  const KEY_HINTS: { actions: ShortcutId[]; text: string }[] = [
+    { actions: ['video.toggle'], text: '播放' },
+    { actions: ['video.prevFrame', 'video.nextFrame'], text: '逐格' },
+    { actions: ['video.back', 'video.forward'], text: '1 秒' },
+    { actions: ['video.replay'], text: '重播這顆' },
+    { actions: ['video.prevNote', 'video.nextNote'], text: '上／下一顆 Note' },
+    { actions: ['annot.left'], text: '左手' },
+    { actions: ['annot.right'], text: '右手' },
+    { actions: ['annot.confidence'], text: '信心' },
+    { actions: ['annot.confirm'], text: '確認預填' },
+    { actions: ['annot.next'], text: '下一顆未確認' },
+  ];
+  const keyHints = $derived(
+    KEY_HINTS.map((hint) => ({ ...hint, actions: hint.actions.filter((action) => keymap.text(action)) })).filter(
+      (hint) => hint.actions.length > 0,
+    ),
+  );
+
+  /** 標環點時不接受的動作：播放與逐格、跳秒都會讓畫面離開參考格。 */
+  const FRAME_MOVES = new Set<ShortcutId>(['video.toggle', 'video.prevFrame', 'video.nextFrame', 'video.back', 'video.forward']);
+
   function onKeydown(event: KeyboardEvent): void {
     if (isTyping(event.target) || event.ctrlKey || event.metaKey || event.altKey) return;
-    // 標環點時畫面必須停在參考格：不接受播放與逐格，Esc 結束標點。
+    // 標環點時畫面必須停在參考格：不接受播放與逐格，Esc（固定）結束標點。
     if (handcam.phase === 'marking') {
-      if (event.key === 'Escape') handcam.finishMarking();
-      if ([' ', 'ArrowLeft', 'ArrowRight', 'Escape'].includes(event.key)) event.preventDefault();
-      if ([' ', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        handcam.finishMarking();
+        return;
+      }
     }
-    const key = event.key.toLowerCase();
+    const action = keymap.match(event, 'video');
+    if (!action) return;
+    if (handcam.phase === 'marking' && FRAME_MOVES.has(action)) {
+      event.preventDefault();
+      return;
+    }
+    // 焦點在按鈕上時 Enter 照常按那顆按鈕。
+    if ((event.code === 'Enter' || event.code === 'NumpadEnter') && event.target instanceof HTMLButtonElement) return;
     let handled = true;
-    switch (event.key) {
-      case ' ':
+    switch (action) {
+      case 'video.toggle':
         togglePlay();
         break;
-      case 'ArrowLeft':
-        if (event.shiftKey) jump(-1);
-        else stepFrame(-1);
+      case 'video.prevFrame':
+        stepFrame(-1);
         break;
-      case 'ArrowRight':
-        if (event.shiftKey) jump(1);
-        else stepFrame(1);
+      case 'video.nextFrame':
+        stepFrame(1);
         break;
-      case 'ArrowUp':
+      case 'video.back':
+        jump(-1);
+        break;
+      case 'video.forward':
+        jump(1);
+        break;
+      case 'video.replay':
+        replay();
+        break;
+      case 'video.prevNote':
         channel?.send({ type: 'step', direction: -1 });
         break;
-      case 'ArrowDown':
+      case 'video.nextNote':
         channel?.send({ type: 'step', direction: 1 });
         break;
-      case 'Enter':
-        if (event.target instanceof HTMLButtonElement) handled = false;
-        else channel?.send({ type: 'key', key: 'Enter', shiftKey: event.shiftKey });
-        break;
-      case 'Delete':
-      case 'Backspace':
-        channel?.send({ type: 'key', key: event.key, shiftKey: event.shiftKey });
-        break;
       default:
-        if (key === 'r') replay();
-        else if (['a', 'd', 's', 'n'].includes(key)) channel?.send({ type: 'key', key, shiftKey: event.shiftKey });
+        if (action.startsWith('annot.')) channel?.send({ type: 'shortcut', action: action as AnnotateShortcut });
         else handled = false;
     }
     if (handled) event.preventDefault();
@@ -841,18 +873,18 @@
           onclick={togglePlay}
           disabled={!src}
           aria-label={paused ? '播放' : '暫停'}
-          title="播放／暫停（Space）"
+          title={`播放／暫停${keymap.hint('video.toggle')}`}
         >
           <span class="morph" aria-hidden="true"><span class="morph-a"></span><span class="morph-b"></span></span>
         </button>
         <div class="btn-group" role="group" aria-label="逐格">
-          <button class="btn-group-item" use:bounce={-1} onclick={() => stepFrame(-1)} disabled={!src} aria-label="上一格" title="上一格（←）">
+          <button class="btn-group-item" use:bounce={-1} onclick={() => stepFrame(-1)} disabled={!src} aria-label="上一格" title={`上一格${keymap.hint('video.prevFrame')}`}>
             <Icon name="chevron-left" size={14} />
           </button>
-          <button class="btn-group-item" use:bounce={1} onclick={() => stepFrame(1)} disabled={!src} aria-label="下一格" title="下一格（→）">
+          <button class="btn-group-item" use:bounce={1} onclick={() => stepFrame(1)} disabled={!src} aria-label="下一格" title={`下一格${keymap.hint('video.nextFrame')}`}>
             <Icon name="chevron-right" size={14} />
           </button>
-          <button class="btn-group-item" onclick={replay} disabled={!src || !synced} aria-label="重播這顆" title="重播這顆（R）">
+          <button class="btn-group-item" onclick={replay} disabled={!src || !synced} aria-label="重播這顆" title={`重播這顆${keymap.hint('video.replay')}`}>
             <Icon name="rotate-ccw" size={14} />
           </button>
         </div>
@@ -1025,10 +1057,9 @@
         <section class="section stack-sm help" aria-labelledby="sync-keys">
           <div class="section-title" id="sync-keys">快捷鍵</div>
           <p class="xsmall muted keys">
-            <kbd>Space</kbd> 播放　<kbd>←</kbd><kbd>→</kbd> 逐格　<kbd>Shift</kbd>+<kbd>←</kbd><kbd>→</kbd> 1 秒　<kbd>R</kbd> 重播這顆<br />
-            <kbd>↑</kbd><kbd>↓</kbd> 上／下一顆 Note　<kbd>A</kbd> 左手　<kbd>D</kbd> 右手　<kbd>S</kbd> 信心　<kbd>Enter</kbd> 確認預填　<kbd>N</kbd> 下一顆未確認
+            {#each keyHints as hint, index (hint.text)}{index > 0 ? '　' : ''}{#each hint.actions as action, at (action)}{#if at > 0}/{/if}<Keys {action} />{/each} {hint.text}{/each}
           </p>
-          <p class="xsmall muted">標注快捷鍵會送到主視窗，在這裡看影片就能直接標。</p>
+          <p class="xsmall muted">標注快捷鍵會送到主視窗，在這裡看影片就能直接標。要換按鍵到主視窗的「設定 → 快捷鍵」。</p>
         </section>
       {/if}
     </div>
@@ -1285,21 +1316,6 @@
 
   .keys {
     line-height: 2;
-  }
-
-  kbd {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 22px;
-    height: 20px;
-    padding: 0 6px;
-    border-radius: var(--radius-pill);
-    background: var(--c-control-hover);
-    color: var(--c-text);
-    font-family: var(--font-mono);
-    font-size: 10px;
-    line-height: 1;
   }
 
   @media (prefers-reduced-motion: reduce) {

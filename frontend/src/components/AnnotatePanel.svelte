@@ -58,6 +58,9 @@
     removeGroup,
   } from '../state/groups';
   import type { Confidence, Diagnostic, Hand, Note, NoteAnnotation, TrackHand } from '../lib/types';
+  import Keys from './Keys.svelte';
+  import { keymap } from '../lib/keymap.svelte';
+  import type { ShortcutId } from '../lib/shortcuts';
 
   type View = 'label' | 'branch' | 'memo' | 'share' | 'compare';
   const VIEWS: { id: View; label: string }[] = [
@@ -538,6 +541,23 @@
   const groupStartNote = $derived(annotation.groupStartNote);
   /** 標分組時選到的另一顆，當作最後一顆的候選。 */
   const groupEnd = $derived(groupStartNote && note && note.id !== groupStartNote.id ? note : null);
+  /** 標注分頁的按鍵提示（跟著設定裡改的快捷鍵；拿掉快捷鍵的那幾項不列）。 */
+  const KEY_HINTS: { actions: ShortcutId[]; text: string }[] = [
+    { actions: ['annot.left'], text: '左手' },
+    { actions: ['annot.right'], text: '右手（Slide 起點與滑行分兩步）' },
+    { actions: ['annot.allLeft', 'annot.allRight'], text: '整顆同一手' },
+    { actions: ['annot.confidence'], text: '這一步的信心' },
+    { actions: ['annot.confirm'], text: '確認這一步的預填' },
+    { actions: ['annot.clear'], text: '清除' },
+    { actions: ['annot.next'], text: '下一步未確認' },
+  ];
+  const keyHints = $derived(
+    KEY_HINTS.map((hint) => ({ ...hint, actions: hint.actions.filter((action) => keymap.text(action)) })).filter(
+      (hint) => hint.actions.length > 0,
+    ),
+  );
+  const groupKey = $derived(keymap.text('annot.group'));
+
   const groupPending = $derived.by(() => {
     if (!groupStartNote) return null;
     const notes = annotation.notesBetween(groupStartNote, groupEnd ?? groupStartNote);
@@ -1109,7 +1129,7 @@
                 label="這一步的打法，按下這一段改走那條線"
                 onPick={(line) => current && annotation.pickLine(line, current.time)}
               />
-              <span class="xsmall muted help"><kbd>B</kbd> 切換</span>
+              {#if keymap.text('annot.lineNext')}<span class="xsmall muted help"><Keys action="annot.lineNext" /> 切換</span>{/if}
             {:else}
               <span class="small">只有{annotation.lineName(stepLine)}</span>
             {/if}
@@ -1250,11 +1270,14 @@
             <button class="btn btn--ghost" onclick={() => note && annotation.clear(note)} disabled={!mark}>清除這顆</button>
           </div>
         {:else}
-          <p class="small muted">在盤面或下方清單點選 Note<span class="help">，或按 N 跳到下一顆還沒確認的 Note</span>。</p>
+          <p class="small muted">
+            在盤面或下方清單點選 Note{#if keymap.text('annot.next')}<span class="help">，或按 {keymap.text('annot.next')} 跳到下一顆還沒確認的 Note</span>{/if}。
+          </p>
         {/if}
         <p class="xsmall muted keys help">
-          <kbd>A</kbd> 左手　<kbd>D</kbd> 右手（Slide 起點與滑行分兩步）　<kbd>Shift</kbd>+<kbd>A</kbd>/<kbd>D</kbd> 整顆同一手　<kbd>S</kbd> 這一步的信心　<kbd>Enter</kbd> 確認這一步的預填　<kbd>Del</kbd> 清除　<kbd>N</kbd> 下一步未確認<br />
-          清單上 <kbd>Ctrl</kbd>／<kbd>Shift</kbd>+點選可以多選，選取時 <kbd>A</kbd>/<kbd>D</kbd> 一次標全部選取、<kbd>Esc</kbd> 結束
+          {#each keyHints as hint, index (hint.text)}{index > 0 ? '　' : ''}{#each hint.actions as action, at (action)}{#if at > 0}/{/if}<Keys {action} />{/each} {hint.text}{/each}<br />
+          清單上 <kbd>Ctrl</kbd>／<kbd>Shift</kbd>+點選可以多選，選取時{#if keymap.text('annot.left') || keymap.text('annot.right')}
+            <Keys action="annot.left" />{#if keymap.text('annot.left') && keymap.text('annot.right')}/{/if}<Keys action="annot.right" /> 一次標全部選取、{:else}用右鍵選單標全部選取、{/if}<kbd>Esc</kbd> 結束
         </p>
       </section>
 
@@ -1393,7 +1416,7 @@
           <span class="small">
             {groupEnd
               ? `分組：第 ${groupPending.first}–${groupPending.last} 顆（${groupPending.count} 顆）`
-              : `分組：第 ${groupPending.first} 顆起，選最後一顆按 G`}
+              : `分組：第 ${groupPending.first} 顆起，選最後一顆${groupKey ? `按 ${groupKey}` : '按右鍵「分組到這顆」'}`}
           </span>
           <span class="spacer"></span>
           {#if groupEnd}
@@ -1549,8 +1572,8 @@
     <section class="section stack-sm" aria-label="分組">
       <div class="section-title">分組</div>
       <p class="xsmall muted help">
-        看譜時覺得「這幾顆是一組」就標起來：在「逐顆標注」清單選這組的第一顆按 <kbd>G</kbd>（或右鍵「從這顆開始分組」），
-        再選最後一顆按一次。之後可以在清單按右鍵把單顆移出或加入。名稱可以不填；分組會跟著標注一起匯出，用來研究人怎麼拆解譜面，目前不影響模型。
+        看譜時覺得「這幾顆是一組」就標起來：在「逐顆標注」清單選這組的第一顆{#if groupKey}按 <Keys action="annot.group" />（或右鍵「從這顆開始分組」），
+        再選最後一顆按一次{:else}按右鍵「從這顆開始分組」，再選最後一顆按右鍵「分組到這顆」{/if}。之後可以在清單按右鍵把單顆移出或加入。名稱可以不填；分組會跟著標注一起匯出，用來研究人怎麼拆解譜面，目前不影響模型。
       </p>
       <p class="xsmall muted help">
         「逐顆標注」的「自動預填分組」可以先切一份草稿；標「預填」的組要確認、改名或增減 Notes 後才算你的分組。
@@ -1949,21 +1972,6 @@
 
   .keys {
     line-height: 1.9;
-  }
-
-  kbd {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 22px;
-    height: 20px;
-    padding: 0 6px;
-    border-radius: var(--radius-pill);
-    background: var(--c-control-hover);
-    color: var(--c-text);
-    font-family: var(--font-mono);
-    font-size: 10px;
-    line-height: 1;
   }
 
   .tools {

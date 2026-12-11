@@ -51,6 +51,7 @@ import {
 import { configEquals, projectConfig, withScoring, type ScoringChoice } from '../lib/contract';
 import { STORE_EVALUATIONS, dbDeleteKeys, dbGetAllByIndex, dbPut, hashText, quickHash, stableJson } from '../lib/db';
 import { onPrefChange, readPref, writePref } from '../lib/prefs';
+import type { AnnotateShortcut } from '../lib/shortcuts';
 import { rebaseDraft } from '../lib/sync/format';
 import { recallAlignment, rememberAlignment, type HandcamMark, type VideoLink } from '../lib/video';
 import type {
@@ -1753,57 +1754,65 @@ export class AnnotationStore {
   }
 
   /**
-   * 標註分頁開著時的快捷鍵；處理了就回傳 true。
-   * A／D 標目前這一步的左右手（Shift 整顆同一隻手）、S 切換信心、Enter 確認這一步的預填、
-   * Delete 清除、N 下一步未標。
+   * 標注分頁開著時（或影片同步視窗送來）的快捷鍵動作；處理了就回傳 true。
+   * 按哪個鍵對應哪個動作由 lib/keymap.svelte.ts 決定，使用者可以在設定裡改。
+   * 分組（annot.group）要用到主視窗的確認流程，由 App 處理。
    */
-  handleKey(event: KeyboardEvent): boolean {
-    const key = event.key.toLowerCase();
-    if (event.key === 'Escape' && this.pendingStart) {
-      this.cancelMark();
+  handleShortcut(action: AnnotateShortcut): boolean {
+    const hand: Hand | null =
+      action === 'annot.left' || action === 'annot.allLeft'
+        ? 'L'
+        : action === 'annot.right' || action === 'annot.allRight'
+          ? 'R'
+          : null;
+    const whole = action === 'annot.allLeft' || action === 'annot.allRight';
+    if (this.picking && hand) {
+      this.pickHand(hand, whole);
       return true;
     }
-    if (this.picking) {
-      if (event.key === 'Escape') {
-        this.endPicking();
-        return true;
-      }
-      if (key === 'a' || key === 'd') {
-        this.pickHand(key === 'a' ? 'L' : 'R', event.shiftKey);
-        return true;
-      }
-    }
-    if (key === 'n') {
+    if (action === 'annot.next') {
       this.nextTodo();
       return true;
     }
     const step = this.currentStep;
     const note = step?.note;
     if (!step || !note || !note.key) return false;
-    if (key === 'a' || key === 'd') {
-      const hand: Hand = key === 'a' ? 'L' : 'R';
-      if (event.shiftKey) this.setAll(note, hand);
+    if (hand) {
+      if (whole) this.setAll(note, hand);
       else if (step.part === 'hand') this.setHand(note, hand);
       else this.setTrack(note, hand);
-      this.#advance(step, event.shiftKey);
+      this.#advance(step, whole);
       return true;
     }
-    if (key === 's') {
-      this.cycleConfidence(note, step.part);
+    switch (action) {
+      case 'annot.confidence':
+        this.cycleConfidence(note, step.part);
+        return true;
+      case 'annot.lineNext':
+      case 'annot.linePrev':
+        this.cycleLine(step, action === 'annot.linePrev' ? -1 : 1);
+        return true;
+      case 'annot.confirm':
+        // 只確認看著的這一步；Slide 的另一步要到那一步自己確認。
+        if (this.#confirmParts(note, [step.part])) this.#touch();
+        this.#advance(step);
+        return true;
+      case 'annot.clear':
+        this.clear(note);
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  /** Esc（固定，不能改）：取消正在標的分支起點，或結束清單多選。 */
+  handleEscape(): boolean {
+    if (this.pendingStart) {
+      this.cancelMark();
       return true;
     }
-    if (key === 'b') {
-      this.cycleLine(step, event.shiftKey ? -1 : 1);
-      return true;
-    }
-    if (event.key === 'Enter') {
-      // 只確認看著的這一步；Slide 的另一步要到那一步自己確認。
-      if (this.#confirmParts(note, [step.part])) this.#touch();
-      this.#advance(step);
-      return true;
-    }
-    if (event.key === 'Delete' || event.key === 'Backspace') {
-      this.clear(note);
+    if (this.picking) {
+      this.endPicking();
       return true;
     }
     return false;

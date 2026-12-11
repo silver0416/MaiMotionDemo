@@ -1350,6 +1350,22 @@ input[type='radio']:checked::before {
   transition: width 200ms var(--ease-out);
 }
 
+/* 快捷鍵的按鍵（說明文字、設定頁）：膠囊、等寬字。 */
+kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--c-control-hover);
+  color: var(--c-text);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1;
+}
+
 .linkish {
   display: inline-flex;
   align-items: center;

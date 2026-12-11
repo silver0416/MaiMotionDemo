@@ -199,8 +199,8 @@ class VideoSync {
       case 'rate':
         playback.setRate(message.rate);
         break;
-      case 'key':
-        annotation.handleKey({ key: message.key, shiftKey: message.shiftKey } as KeyboardEvent);
+      case 'shortcut':
+        annotation.handleShortcut(message.action);
         break;
       case 'step':
         annotation.step(message.direction);

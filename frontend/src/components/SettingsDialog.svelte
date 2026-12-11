@@ -31,6 +31,16 @@
   import { formatDuration } from '../lib/video';
   import { segmented } from '../lib/segmented';
   import { APPEARANCES, DARK_PALETTES, LIGHT_PALETTE, theme } from '../lib/theme.svelte';
+  import { keymap } from '../lib/keymap.svelte';
+  import {
+    SHORTCUT_GROUPS,
+    SHORTCUT_IDS,
+    actionGroup,
+    actionLabel,
+    bindingFromEvent,
+    bindingLabel,
+    type ShortcutId,
+  } from '../lib/shortcuts';
 
   interface Props {
     open: boolean;
@@ -38,10 +48,11 @@
 
   let { open = $bindable() }: Props = $props();
 
-  type Section = 'about' | 'appearance' | 'errors' | 'video' | 'export' | 'plugins' | 'sync' | 'data';
+  type Section = 'about' | 'appearance' | 'keys' | 'errors' | 'video' | 'export' | 'plugins' | 'sync' | 'data';
   const SECTIONS: { id: Section; label: string; icon: IconName; desktop?: boolean }[] = [
     { id: 'about', label: '版本與更新', icon: 'info' },
     { id: 'appearance', label: '外觀', icon: 'palette' },
+    { id: 'keys', label: '快捷鍵', icon: 'keyboard' },
     { id: 'video', label: '影片同步', icon: 'video', desktop: true },
     { id: 'export', label: '匯出', icon: 'download', desktop: true },
     { id: 'plugins', label: '外掛', icon: 'plug', desktop: true },
@@ -57,9 +68,113 @@
 
   function pickSection(id: Section) {
     section = id;
-    // 換分類時取消還沒按第二次的危險操作。
+    // 換分類時取消還沒按第二次的危險操作與還沒按下的快捷鍵。
     confirming = null;
+    capturing = null;
   }
+
+  // ---- 快捷鍵（lib/shortcuts.ts、lib/keymap.svelte.ts） ----
+
+  const keyGroups = $derived(
+    SHORTCUT_GROUPS.filter((group) => !group.desktop || session.desktop).map((group) => ({
+      ...group,
+      ids: SHORTCUT_IDS.filter((id) => actionGroup(id) === group.id),
+    })),
+  );
+  /** 正在等使用者按新按鍵的動作。 */
+  let capturing = $state<ShortcutId | null>(null);
+  /** 剛換好的那一列底下的提示（讓出按鍵、不能用的鍵）。 */
+  let keyNote = $state<{ id: ShortcutId; tone: 'info' | 'warn'; text: string } | null>(null);
+  /** 先按住的修飾鍵：繼續等真正的那個鍵（Shift+A 會先收到 Shift）。 */
+  const MODIFIER_CODES = new Set([
+    'ShiftLeft',
+    'ShiftRight',
+    'ControlLeft',
+    'ControlRight',
+    'AltLeft',
+    'AltRight',
+    'MetaLeft',
+    'MetaRight',
+    'CapsLock',
+    'Fn',
+  ]);
+
+  function keysText(id: ShortcutId): string {
+    return keymap.bindings(id).map(bindingLabel).join('／');
+  }
+
+  function toggleCapture(id: ShortcutId) {
+    keyNote = null;
+    capturing = capturing === id ? null : id;
+  }
+
+  function unbindKey(id: ShortcutId) {
+    keymap.unbind(id);
+    capturing = null;
+    keyNote = null;
+  }
+
+  function resetKey(id: ShortcutId) {
+    keyNote = movedNote(id, keymap.reset(id));
+  }
+
+  /** 換了或還原按鍵之後，告訴使用者哪幾項讓出了按鍵。 */
+  function movedNote(id: ShortcutId, moved: ShortcutId[]): typeof keyNote {
+    if (moved.length === 0) return null;
+    const names = (ids: ShortcutId[]) => `「${ids.map(actionLabel).join('」「')}」`;
+    const emptied = moved.filter((other) => keymap.bindings(other).length === 0);
+    return {
+      id,
+      tone: 'info',
+      text:
+        `${keysText(id)} 原本是${names(moved)}的快捷鍵，已改給這一項。` +
+        (emptied.length > 0 ? `${names(emptied)}現在沒有快捷鍵。` : ''),
+    };
+  }
+
+  function resetAllKeys() {
+    keymap.resetAll();
+    capturing = null;
+    keyNote = null;
+  }
+
+  // 等按鍵時，在視窗的捕捉階段攔下按鍵：不讓設定視窗的 Esc 關掉視窗，也不讓主視窗的快捷鍵動作。
+  $effect(() => {
+    const id = capturing;
+    if (!id) return;
+    const onKey = (event: KeyboardEvent) => {
+      // Tab 照常移動焦點；焦點在「不設定」上時 Enter／Space 照常按那顆按鈕。
+      if (event.code === 'Tab') return;
+      const target = event.target;
+      const onAction = target instanceof HTMLElement && target.closest('[data-capture-action]') !== null;
+      if (onAction && (event.key === 'Enter' || event.key === ' ')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === 'Escape') {
+        capturing = null;
+        return;
+      }
+      if (MODIFIER_CODES.has(event.code)) return;
+      const result = bindingFromEvent(event);
+      if (!result.ok) {
+        keyNote = {
+          id,
+          tone: 'warn',
+          text: result.reason === 'modifier' ? '只能用單一個鍵，或 Shift 加一個鍵。' : '這個鍵不能當快捷鍵，換一個。',
+        };
+        return;
+      }
+      capturing = null;
+      keyNote = movedNote(id, keymap.assign(id, result.binding));
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  });
+
+  // 關掉設定時放棄還沒按下的快捷鍵。
+  $effect(() => {
+    if (!open) untrack(() => (capturing = null));
+  });
 
   // 雲端同步的通知按了「前往查看」：切到雲端同步分類（App 會把設定頁打開）。
   let seenSyncRequest = untrack(() => cloudSync.settingsRequest);
@@ -349,7 +464,8 @@
   onclose={() => (open = false)}
   oncancel={(event) => {
     event.preventDefault();
-    open = false;
+    if (capturing) capturing = null;
+    else open = false;
   }}
   onkeydown={(event) => {
     if (event.key === 'Escape') {
@@ -595,6 +711,67 @@
           </span>
         </label>
       </section>
+    {/if}
+
+    {#if section === 'keys'}
+      {#each keyGroups as group, index (group.id)}
+        <section class="block" aria-labelledby={`settings-keys-${group.id}`}>
+          <div class="block-head">
+            <h3 id={`settings-keys-${group.id}`}>{group.label}</h3>
+            {#if index === 0}
+              <div class="head-actions">
+                <button class="btn" onclick={resetAllKeys} disabled={!keymap.anyCustomized}>
+                  <Icon name="rotate-ccw" />全部還原預設
+                </button>
+              </div>
+            {/if}
+          </div>
+          {#if index === 0}
+            <p class="field-hint help">
+              點一下右邊的按鍵，再按下想換成的鍵（可以加 Shift），按 Esc 取消。同一個視窗裡一個鍵只做一件事：換成別項在用的鍵時，那一項會讓出來。
+            </p>
+          {:else if group.id === 'annotate'}
+            <p class="field-hint help">在右側「標注」分頁時有效；在影片同步視窗按也會標到主視窗（分組除外）。</p>
+          {:else if group.id === 'video'}
+            <p class="field-hint help">在影片同步視窗裡有效。</p>
+          {/if}
+          <ul class="key-list">
+            {#each group.ids as id (id)}
+              {@const keys = keysText(id)}
+              {@const clashes = keymap.clashes(id)}
+              <li class="key-row">
+                <span class="key-label">{actionLabel(id)}</span>
+                <button
+                  class="btn key-btn"
+                  class:is-empty={!keys && capturing !== id}
+                  aria-pressed={capturing === id}
+                  aria-label={`${actionLabel(id)}：${capturing === id ? '請按下新的鍵' : keys || '未設定'}；按一下更換`}
+                  onclick={() => toggleCapture(id)}
+                >
+                  {capturing === id ? '按下新的鍵' : keys || '未設定'}
+                </button>
+                {#if capturing === id}
+                  <button class="btn btn--ghost" data-capture-action onclick={() => unbindKey(id)}>不設定</button>
+                {:else if keymap.isCustomized(id)}
+                  <button
+                    class="btn btn--round"
+                    aria-label={`「${actionLabel(id)}」還原預設`}
+                    title="還原預設"
+                    onclick={() => resetKey(id)}
+                  >
+                    <Icon name="rotate-ccw" />
+                  </button>
+                {/if}
+                {#if keyNote?.id === id}
+                  <p class="field-hint key-note" class:is-warn={keyNote.tone === 'warn'} role="status">{keyNote.text}</p>
+                {:else if clashes.length > 0}
+                  <p class="field-hint key-note is-warn">和「{clashes.map(actionLabel).join('」「')}」用同一個鍵，只有排前面的那一項有效。</p>
+                {/if}
+              </li>
+            {/each}
+          </ul>
+        </section>
+      {/each}
     {/if}
 
     {#if section === 'errors'}
@@ -1099,6 +1276,58 @@
     display: flex;
     align-items: baseline;
     gap: var(--space-2);
+  }
+
+  /*
+   * 快捷鍵：每列「動作｜按鍵｜還原或不設定」，用 subgrid 對齊；按鍵欄固定寬度，
+   * 三個分組的按鍵鈕才會上下對齊（最長的預設是「Del／Backspace」）。
+   */
+  .key-list {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(128px, auto) 64px;
+    align-items: center;
+    column-gap: var(--space-2);
+    row-gap: var(--space-2);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .key-row {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    align-items: center;
+    row-gap: var(--space-1);
+  }
+
+  .key-label {
+    font-size: var(--fs-sm);
+    min-width: 0;
+  }
+
+  .key-btn {
+    justify-content: center;
+    width: 100%;
+    font-family: var(--font-mono);
+  }
+
+  .key-row > .btn--round,
+  .key-row > .btn--ghost {
+    justify-self: start;
+  }
+
+  .key-btn.is-empty {
+    color: var(--c-text-dim);
+  }
+
+  .key-note {
+    grid-column: 1 / -1;
+    margin: 0;
+  }
+
+  .key-note.is-warn {
+    color: var(--c-accent);
   }
 
   .head-actions {

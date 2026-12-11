@@ -6,6 +6,13 @@ import { annotation } from './annotation.svelte';
 import { playback } from './playback.svelte';
 import { session } from './session.svelte';
 import { toasts } from './toasts.svelte';
+import { keymap } from '../lib/keymap.svelte';
+
+/** 「再按 G」；分組的快捷鍵被拿掉時改說右鍵選單。 */
+function groupKeyHint(lead: string, fallback: string): string {
+  const key = keymap.text('annot.group');
+  return key ? `${lead} ${key}` : fallback;
+}
 
 const TOAST = 'note-group';
 
@@ -16,7 +23,7 @@ export function markGroupAt(note: Note | null): void {
     return;
   }
   if (!note) {
-    toasts.show({ id: TOAST, tone: 'info', title: '先選一顆 Note', body: '在清單或盤面點選這組的第一顆，再按 G。' });
+    toasts.show({ id: TOAST, tone: 'info', title: '先選一顆 Note', body: `在清單或盤面點選這組的第一顆，${groupKeyHint('再按', '再按右鍵「從這顆開始分組」')}。` });
     return;
   }
   const result = annotation.markGroup(note);

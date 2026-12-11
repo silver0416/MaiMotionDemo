@@ -31,6 +31,8 @@ export const SYNCED_PREFS = {
   annotator: { key: 'maimotion.annotator.v1', shape: 'value' },
   /** 標註後自動跳下一顆 */
   annotateAdvance: { key: 'maimotion.annotate-advance.v1', shape: 'value' },
+  /** 自訂的鍵盤快捷鍵（lib/shortcuts.ts）：每個動作各算一個欄位，只存改過的 */
+  shortcuts: { key: 'maimotion.shortcuts.v1', shape: 'map' },
   /** 搜尋對話框上次的目標 */
   searchTarget: { key: 'maimotion.searchTarget', shape: 'value' },
   /** 譜面網站上次選的來源 */

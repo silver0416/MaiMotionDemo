@@ -11,6 +11,7 @@
   import { playback, RATES } from '../state/playback.svelte';
   import type { TimelineMarker } from '../state/records.svelte';
   import { session } from '../state/session.svelte';
+  import { keymap } from '../lib/keymap.svelte';
 
   const bounds = $derived(session.bounds);
   const span = $derived(Math.max(bounds.end - bounds.start, 1e-6));
@@ -409,7 +410,7 @@
       onclick={() => playback.toggle()}
       disabled={!ready}
       aria-label={playback.playing ? '暫停' : '播放'}
-      title="播放／暫停（Space）"
+      title={`播放／暫停${keymap.hint('play.toggle')}`}
     >
       <span class="morph" aria-hidden="true"><span class="morph-a"></span><span class="morph-b"></span></span>
       <span class="swap" aria-hidden="true"><span class="swap-play">播放</span><span class="swap-pause">暫停</span></span>
@@ -438,7 +439,7 @@
       onclick={() => addMarkerAt(time)}
       disabled={!markers.available}
       title={markers.available
-        ? '在目前時間加標籤（M）；也可以在時間軸上方的空白處雙擊'
+        ? `在目前時間加標籤${keymap.hint('marker.add')}；也可以在時間軸上方的空白處雙擊`
         : '開啟譜面紀錄並生成結果後才能加標籤'}
     >
       <Icon name="bookmark-plus" />標籤
@@ -470,7 +471,7 @@
       title={markers.available && markers.items.length === 0 ? '雙擊加標籤' : undefined}
     >
       {#if markers.available && markers.items.length === 0}
-        <span class="lane-hint help" aria-hidden="true">雙擊這裡或按 M 加標籤</span>
+        <span class="lane-hint help" aria-hidden="true">雙擊這裡{#if keymap.text('marker.add')}或按 {keymap.text('marker.add')} {/if}加標籤</span>
       {/if}
       {#each chips as chip (chip.marker.id)}
         <button
@@ -639,10 +640,10 @@
         />
         <span>循環片段</span>
       </label>
-      <button class="btn btn--icon" onclick={() => setStart()} disabled={!ready} title="目前時間設為片段起點（I）">
+      <button class="btn btn--icon" onclick={() => setStart()} disabled={!ready} title={`目前時間設為片段起點${keymap.hint('loop.start')}`}>
         <Icon name="to-start" />設為起點
       </button>
-      <button class="btn btn--icon" onclick={() => setEnd()} disabled={!ready} title="目前時間設為片段終點（O）">
+      <button class="btn btn--icon" onclick={() => setEnd()} disabled={!ready} title={`目前時間設為片段終點${keymap.hint('loop.end')}`}>
         <Icon name="to-end" />設為終點
       </button>
       <span class="mono xsmall range-text" class:muted={!playback.loopEnabled}>

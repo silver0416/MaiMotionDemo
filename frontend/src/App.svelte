@@ -22,6 +22,8 @@
   import SkeletonList from './components/SkeletonList.svelte';
   import { GUIDE_URL, openExternalUrl } from './lib/api';
   import { afterPaint } from './lib/frame';
+  import { keymap } from './lib/keymap.svelte';
+  import type { AnnotateShortcut } from './lib/shortcuts';
   import { reducedMotion } from './lib/press';
   import { segmented } from './lib/segmented';
   import { playback } from './state/playback.svelte';
@@ -333,73 +335,69 @@
   function onKeydown(event: KeyboardEvent) {
     if (dialogOpen || searchOpen || settingsOpen) return;
     if (isTyping(event.target) || event.ctrlKey || event.metaKey || event.altKey) return;
-    // 標註分頁的快捷鍵（A／D／S／N／Enter／Delete）優先；按鈕上的 Enter 仍交給按鈕。
-    if (
-      tab === 'annotate' &&
-      !(event.key === 'Enter' && event.target instanceof HTMLButtonElement) &&
-      annotation.handleKey(event)
-    ) {
-      event.preventDefault();
+    // Esc 固定不能改：取消正在標的分支起點、清單多選或分組。
+    if (event.key === 'Escape') {
+      if (tab === 'annotate' && annotation.handleEscape()) event.preventDefault();
+      else if (annotation.groupStart !== null) {
+        event.preventDefault();
+        cancelGroup();
+      }
       return;
     }
-    switch (event.key) {
-      case ' ':
+    const action = keymap.match(event, 'main');
+    if (!action) return;
+    // 焦點在按鈕上時 Enter 照常按那顆按鈕。
+    if ((event.code === 'Enter' || event.code === 'NumpadEnter') && event.target instanceof HTMLButtonElement) return;
+    if (action.startsWith('annot.')) {
+      if (tab !== 'annotate') return;
+      if (action === 'annot.group') {
+        // 分組以顆為單位：對目前選取的音符標第一顆／最後一顆。
+        if (!annotation.groupsAvailable) return;
+        event.preventDefault();
+        markGroupAt(session.selectedNote);
+        return;
+      }
+      if (annotation.handleShortcut(action as AnnotateShortcut)) event.preventDefault();
+      return;
+    }
+    switch (action) {
+      case 'play.toggle':
         event.preventDefault();
         playback.toggle();
         break;
-      case 'ArrowLeft':
+      case 'play.back':
+      case 'play.forward':
+      case 'play.backLong':
+      case 'play.forwardLong': {
         event.preventDefault();
-        playback.nudge(event.shiftKey ? -1 : -0.1);
+        const size = action === 'play.backLong' || action === 'play.forwardLong' ? 1 : 0.1;
+        playback.nudge(action === 'play.back' || action === 'play.backLong' ? -size : size);
         break;
-      case 'ArrowRight':
-        event.preventDefault();
-        playback.nudge(event.shiftKey ? 1 : 0.1);
-        break;
-      case 'Home':
+      }
+      case 'play.home':
         event.preventDefault();
         playback.reset();
         break;
-      case 'l':
-      case 'L':
+      case 'loop.toggle':
         event.preventDefault();
         playback.setLoop(!playback.loopEnabled);
         break;
-      case 'i':
-      case 'I':
+      case 'loop.start':
+      case 'loop.end':
         if (!session.result) break;
         event.preventDefault();
-        playback.setLoopStart(playback.time);
+        if (action === 'loop.start') playback.setLoopStart(playback.time);
+        else playback.setLoopEnd(playback.time);
         if (!playback.loopEnabled) playback.setLoop(true);
         break;
-      case 'o':
-      case 'O':
-        if (!session.result) break;
-        event.preventDefault();
-        playback.setLoopEnd(playback.time);
-        if (!playback.loopEnabled) playback.setLoop(true);
-        break;
-      case 'g':
-      case 'G':
-        // 分組以顆為單位：在標註分頁對目前選取的音符標第一顆／最後一顆。
-        if (tab !== 'annotate' || !annotation.groupsAvailable) break;
-        event.preventDefault();
-        markGroupAt(session.selectedNote);
-        break;
-      case 'Escape':
-        if (annotation.groupStart === null) break;
-        event.preventDefault();
-        cancelGroup();
-        break;
-      case 'm':
-      case 'M':
+      case 'marker.add':
         if (!markers.available) break;
         event.preventDefault();
         markers.add(Math.round(playback.time * 1000) / 1000);
         break;
-      case '[':
-      case ']': {
-        const target =
-          event.key === '[' ? markers.previous(playback.time) : markers.next(playback.time);
+      case 'marker.prev':
+      case 'marker.next': {
+        const target = action === 'marker.prev' ? markers.previous(playback.time) : markers.next(playback.time);
         if (!target) break;
         event.preventDefault();
         playback.seek(target.time);
