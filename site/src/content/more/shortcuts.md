@@ -1,9 +1,11 @@
 ---
 title: 快捷鍵
-description: 播放、時間軸、譜面紀錄、標注與影片視窗的所有按鍵，每張表註明在哪個畫面有效。
+description: 播放、時間軸、譜面紀錄、標注與影片視窗的預設按鍵，每張表註明在哪個畫面有效；可在設定中更換。
 order: 4
-keywords: [鍵盤, 熱鍵, 按鍵, 鍵盤操作, hotkey, keyboard, 空白鍵, 方向鍵]
+keywords: [鍵盤, 熱鍵, 按鍵, 鍵盤操作, 自訂按鍵, 更換按鍵, hotkey, keyboard, 空白鍵, 方向鍵]
 ---
+
+以下為預設的按鍵。「播放與時間軸」、「標注分頁」與「影片同步視窗」的快捷鍵可以在「設定 → 快捷鍵」更換，詳見[更換快捷鍵](/more/settings#更換快捷鍵)；更換後，畫面上的按鍵提示也會一併改變。
 
 ## 播放與時間軸
 
@@ -96,10 +98,12 @@ keywords: [鍵盤, 熱鍵, 按鍵, 鍵盤操作, hotkey, keyboard, 空白鍵, �
 | <kbd>R</kbd> | 重播這顆 Note |
 | <kbd>↑</kbd> <kbd>↓</kbd> | 上一顆／下一顆 Note |
 | <kbd>A</kbd> <kbd>D</kbd> | 標左手／右手（送到主視窗） |
+| <kbd>Shift</kbd>+<kbd>A</kbd> ／ <kbd>D</kbd> | 整顆標左手／右手（送到主視窗） |
 | <kbd>S</kbd> | 切換信心（送到主視窗） |
 | <kbd>Enter</kbd> | 確認預填（送到主視窗） |
 | <kbd>N</kbd> | 下一顆還沒確認的（送到主視窗） |
 | <kbd>Delete</kbd> | 清除這顆（送到主視窗） |
+| <kbd>B</kbd> ／ <kbd>Shift</kbd>+<kbd>B</kbd> | 在這一步的各種打法之間切換（送到主視窗） |
 
 詳見[影片同步](/annotate/video#在影片視窗直接標注)。
 
