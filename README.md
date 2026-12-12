@@ -34,3 +34,15 @@
 ## 注意
 
 分析在本機完成。只有搜尋譜面時會連線 simai Wiki、adxdls 或 Majdata；使用影片同步時會從 GitHub 下載 yt-dlp（與 Deno），並連線 YouTube 搜尋、下載影片，影片只存在本機。結果是依規則推算的打法建議，不代表官方判定或唯一正確打法；「未找到可行方案」也不表示譜面無法遊玩。
+
+## 授權
+
+Copyright (C) 2026 Maimaindex project
+
+本專案的程式碼以 [GNU Affero General Public License v3.0](LICENSE)（AGPL-3.0）授權。任何人都可以使用、修改與散布；散布修改後的版本，或以修改後的版本提供網路服務時，必須以相同授權公開完整原始碼。本程式不附任何擔保，詳見授權全文。
+
+以下內容不在上述授權範圍內：
+
+- `models/` 下的模型檔（`.temoto`）：另行授權，尚未公告前保留所有權利。
+- Google 雲端硬碟、Dropbox、Microsoft 的標誌：各公司的商標，依各自的品牌規範使用。
+- 雲端同步介紹用的雲朵圖示：出自 [OpenMoji](https://openmoji.org/)，以 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) 授權，已修改。

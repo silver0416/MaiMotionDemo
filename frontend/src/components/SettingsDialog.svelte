@@ -600,16 +600,6 @@
         <dd>
           {SCORING_LABEL} <span class="muted mono">{SCORING_V3}・schema {SCHEMA_VERSION}</span>
         </dd>
-        <!-- CC BY-SA 4.0 最少要有作者、授權（附連結）與「已修改」三樣，不能再縮（frontend/src/assets/cloud/SOURCES.md）；不加 .help，精簡模式也要看得到。 -->
-        <dt>素材出處</dt>
-        <dd>
-          <span class="credit">
-            <button class="linkish" onclick={() => void openExternalUrl('https://openmoji.org/')}>OpenMoji</button>（<button
-              class="linkish"
-              onclick={() => void openExternalUrl('https://creativecommons.org/licenses/by-sa/4.0/')}>CC BY-SA 4.0</button
-            >），已修改
-          </span>
-        </dd>
       </dl>
 
     </section>
@@ -693,6 +683,38 @@
           尚未檢查。<span class="help">每次開啟都會自動檢查一次，也可隨時按「檢查更新」。</span>
         </p>
       {/if}
+    </section>
+
+    <!-- 版權聲明：授權要求一定要看得到的內容集中在這一區。整區不加 .help，精簡模式也要看得到。 -->
+    <section class="block" aria-labelledby="settings-legal">
+      <div class="block-head">
+        <h3 id="settings-legal">版權聲明</h3>
+      </div>
+      <dl class="kv info">
+        <!-- AGPL-3.0 要求有操作介面的程式顯示著作權、不附擔保、可依授權再散布，以及去哪裡看授權全文，四樣不能再縮；不加 .help，精簡模式也要看得到。 -->
+        <dt>本程式</dt>
+        <dd>
+          <span class="credit">
+            © 2026 Maimaindex project，以 <button
+              class="linkish"
+              onclick={() => void openExternalUrl('https://www.gnu.org/licenses/agpl-3.0.html')}>AGPL-3.0</button
+            > 授權：不附擔保，可依條款再散布。<button
+              class="linkish"
+              onclick={() => void openExternalUrl('https://github.com/silver0416/MaiMotionDemo')}>原始碼</button
+            >
+          </span>
+        </dd>
+        <!-- CC BY-SA 4.0 最少要有作者、授權（附連結）與「已修改」三樣，不能再縮（frontend/src/assets/cloud/SOURCES.md）；不加 .help，精簡模式也要看得到。 -->
+        <dt>素材出處</dt>
+        <dd>
+          <span class="credit">
+            <button class="linkish" onclick={() => void openExternalUrl('https://openmoji.org/')}>OpenMoji</button>（<button
+              class="linkish"
+              onclick={() => void openExternalUrl('https://creativecommons.org/licenses/by-sa/4.0/')}>CC BY-SA 4.0</button
+            >），已修改
+          </span>
+        </dd>
+      </dl>
     </section>
     {/if}
 

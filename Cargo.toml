@@ -4,6 +4,7 @@ version = "1.4.1"
 edition = "2021"
 rust-version = "1.85"
 description = "Deterministic simai hand-motion analysis"
+license = "AGPL-3.0-only"
 
 [dependencies]
 serde = { version = "1.0.228", features = ["derive"] }

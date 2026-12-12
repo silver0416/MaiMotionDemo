@@ -35,6 +35,8 @@
     "active": false,
     "category": "Utility",
     "publisher": "silver0416",
+    "copyright": "Copyright (C) 2026 Maimaindex project",
+    "license": "AGPL-3.0-only",
     "homepage": "https://maimotiondemo.bapu.dev",
     "shortDescription": "Maimai hand motion visualizer",
     "longDescription": "Turns simai charts into playable left and right hand motion animations on the maimai disc, compares hand assignment plans, and lines them up with hand-cam videos.",
