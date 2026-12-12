@@ -2,6 +2,7 @@
   import DiscBoard from './DiscBoard.svelte';
   import {
     BUTTONS,
+    CHEVRON_HALF_WIDTH,
     IMAGE_HEIGHT,
     IMAGE_WIDTH,
     buttonPoint,
@@ -36,6 +37,7 @@
     NOTE_RADIUS,
     SHADE_FLAT,
     STAR_DOT,
+    STAR_OUTER,
     bandWidth,
     edgeWidth,
     exGlowOffset,
@@ -88,6 +90,7 @@
     type TouchFan,
   } from '../lib/touch';
   import { formatClock } from '../lib/format';
+  import { pickNote, type PickShape } from '../lib/pick';
   import { session } from '../state/session.svelte';
   import { playback } from '../state/playback.svelte';
   import { reducedMotion } from '../lib/press';
@@ -125,6 +128,30 @@
       noteVisual(note, time, view.noteMode, view.approach, view.approachSeconds, view.touchSeconds),
     ),
   );
+
+  /** 選取的那顆（不管現在看不看得到）。它的 Slide 軌道要畫在其他軌道上面。 */
+  const selectedVisual = $derived(
+    session.selectedNoteId === null
+      ? undefined
+      : visuals.find((visual) => visual.note.id === session.selectedNoteId),
+  );
+
+  /**
+   * 選取的閃爍：同一顆 Slide 的星星和軌道是兩個元素，出現的時間也不同，
+   * 各自的動畫都對齊到選取那一刻，才會一起亮、一起暗。每次換一顆都從亮的那一端開始。
+   * 一次亮到暗只分 BLINK_STEPS 階（每秒約 25 次）：看起來一樣平滑，暫停著不動時也不必每一格都重畫盤面
+   * （量過：照 180 Hz 螢幕逐格更新，光是閃爍就吃掉約三分之一個核心）。
+   */
+  const BLINK_STEPS = 12;
+  let blink: { noteId: string | null; start: CSSNumberish | null } = { noteId: null, start: null };
+  function blinkTogether(node: Element) {
+    const noteId = session.selectedNoteId;
+    if (blink.noteId !== noteId) blink = { noteId, start: document.timeline.currentTime };
+    for (const animation of node.getAnimations()) {
+      animation.effect?.updateTiming({ easing: `steps(${BLINK_STEPS}, jump-none)` });
+      animation.startTime = blink.start;
+    }
+  }
 
   /**
    * Slide 箭頭帶的快取：每條路徑（含 WiFi 側線）的箭頭幾何只算一次，
@@ -242,9 +269,17 @@
    */
   const HIT_VANISH_SECONDS = 0.05;
   function noteOpacity(visual: NoteVisual): number {
+    // 「全部同時顯示」時每顆都是半透明的，選取的那顆完整顯示，不然閃起來看不清楚。
+    if (view.noteMode === 'all' && visual === selectedVisual) return 1;
     if (!hitsOn || visual.phase !== 'done' || visual.note.kind === 'slide') return visual.opacity;
     const end = Math.max(visual.note.endSeconds, visual.note.timeSeconds);
     return visual.opacity * Math.max(0, 1 - (time - end) / HIT_VANISH_SECONDS);
+  }
+
+  /** Slide 軌道的不透明度。判定前軌道先停在半透明；選取的那條直接亮滿，暗的那一端才不會淡到看不見。 */
+  function trackOpacity(visual: NoteVisual): number {
+    if (visual !== selectedVisual) return visual.trackOpacity;
+    return view.noteMode === 'all' ? 1 : Math.min(1, visual.trackOpacity * 2);
   }
 
   /**
@@ -497,6 +532,16 @@
     );
   }
 
+  /** 減少動態效果時，選取的那一圈框離環帶中線（Hold）多遠、離其他音符外緣多遠（像素）。 */
+  const SELECT_RING_PX = 21;
+  const SELECT_RING_GAP_PX = 8;
+
+  /** Tap、星星、Touch 的選取框：取第一個圓形的點選範圍，往外留一點空隙。沒有星星可框時（無起點的 Slide 判定前）不畫。 */
+  function selectRing(visual: NoteVisual): { at: Point; radius: number } | null {
+    const spot = pickShapes(visual).find((shape) => shape.kind === 'spot');
+    return spot?.kind === 'spot' ? { at: px(spot.at), radius: len(spot.radius) + SELECT_RING_GAP_PX } : null;
+  }
+
   function holdPath(note: Note, visual: NoteVisual, offset = 0): string {
     return closedPath(holdPoints(note, visual, offset));
   }
@@ -543,6 +588,60 @@
     session.selectNote(session.selectedNoteId === noteId ? null : noteId);
   }
 
+  let zoomLayer = $state<SVGGElement>();
+
+  /** 一顆音符現在可以點的範圍：星星、環帶、長條的整塊（含中空的地方），Slide 再加上還沒走過的軌道。 */
+  function pickShapes(visual: NoteVisual): PickShape[] {
+    const note = visual.note;
+    const id = note.id;
+    const at = scalePoint(note.position, approachScale(visual));
+    if (note.kind === 'touch' || note.kind === 'touchHold') {
+      const radius = touchSparkRadius(touchRadius(note.touchArea), note.kind === 'touchHold');
+      return [{ id, kind: 'spot', at, radius }];
+    }
+    const ring = NOTE_RADIUS + bandWidth(false) / 2 / discRadius;
+    if (note.kind === 'hold') {
+      return [{ id, kind: 'bar', from: at, to: scalePoint(note.position, tailScale(visual)), radius: ring }];
+    }
+    const path = note.kind === 'slide' && note.pathId ? session.pathById.get(note.pathId) : undefined;
+    if (!path) return [{ id, kind: 'spot', at, radius: ring }];
+
+    const ahead = (samples: PathSample[]): Point[] => [
+      pointOnSamples(samples, visual.slideU),
+      ...samples.filter((sample) => sample.u > visual.slideU),
+    ];
+    const shapes: PickShape[] = [];
+    if (visual.phase !== 'upcoming') {
+      for (const line of [...path.branches, path.samples]) {
+        shapes.push({ id, kind: 'spot', at: pointOnSamples(line, visual.slideU), radius: STAR_OUTER });
+      }
+    } else if (note.hasHead) {
+      shapes.push({ id, kind: 'spot', at, radius: STAR_OUTER });
+    }
+    if (isFan(path)) {
+      const [one, other] = path.branches;
+      shapes.push({ id, kind: 'fan', outline: [...ahead(one), ...ahead(other).reverse()] });
+    }
+    for (const line of isFan(path) ? [path.samples] : [...path.branches, path.samples]) {
+      shapes.push({ id, kind: 'track', points: ahead(line), radius: CHEVRON_HALF_WIDTH });
+    }
+    return shapes;
+  }
+
+  /**
+   * 沒有直接點到音符的圖形時（點在 Hold 中間、Slide 的軌道上，或被手的標記擋住），
+   * 用位置找出點到哪一顆。鍵盤操作走每顆音符自己的按鈕，不經過這裡。
+   */
+  function onStageClick(event: MouseEvent) {
+    if (!view.showNotes || (event.target as Element).closest('.note')) return;
+    const matrix = zoomLayer?.getScreenCTM();
+    if (!matrix) return;
+    const at = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+    const point = { x: (at.x - center.x) / discRadius, y: (at.y - center.y) / discRadius };
+    const noteId = pickNote(point, visuals.filter((visual) => visual.visible).flatMap(pickShapes));
+    if (noteId) selectNote(noteId);
+  }
+
   function onNoteKey(event: KeyboardEvent, noteId: string) {
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
@@ -563,6 +662,7 @@
 </script>
 
 <div class="stage-frame">
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions, a11y_no_noninteractive_element_interactions -->
   <svg
     class="stage-svg"
     class:is-colored={view.noteColors}
@@ -570,8 +670,9 @@
     viewBox={VIEW_BOX}
     preserveAspectRatio="xMidYMid meet"
     aria-label="maimai 盤面：Notes 與左右手軌跡"
+    onclick={onStageClick}
   >
-    <g transform={zoomTransform}>
+    <g bind:this={zoomLayer} transform={zoomTransform}>
       <!-- 盤面底圖：純向量繪製（DiscBoard），以校準的圓心與半徑為準，不再使用 maimai.png。 -->
       <DiscBoard {center} radius={discRadius} grid={view.showBoardGrid} />
 
@@ -672,31 +773,40 @@
           {/each}
         {/snippet}
 
-        <!-- Slide 軌道：直接畫 Rust 輸出的路徑取樣點，前端不重算路徑 -->
+        <!-- 一條軌道的箭頭；星星走過的箭頭不畫，只留前方那段。
+             WiFi 是一整面扇形（尖端在中央、兩翼跟著側線），三顆星共用同一個 slideU。 -->
+        {#snippet slideTrack(visual: NoteVisual, selected: boolean)}
+          {@const path = visual.note.pathId ? session.pathById.get(visual.note.pathId) : undefined}
+          {#if visual.visible && path}
+            <g
+              class="slide-path"
+              class:is-selected={selected}
+              class:is-break={visual.note.modifiers.breakSlide}
+              class:is-each={each.tracks.has(visual.note.id)}
+              opacity={trackOpacity(visual)}
+              {@attach selected && blinkTogether}
+            >
+              {#if !isFan(path)}
+                {#each path.branches as branch, index (index)}
+                  {@render chevrons(stripFor(branch), visual.slideU)}
+                {/each}
+              {/if}
+              {@render chevrons(trackFor(path), visual.slideU)}
+            </g>
+          {/if}
+        {/snippet}
+
+        <!-- Slide 軌道：直接畫 Rust 輸出的路徑取樣點，前端不重算路徑。
+             選取的那條最後畫，和別條交疊時整條都看得到。 -->
         <g class="paths">
           {#each visuals as visual (visual.note.id)}
-            {#if visual.visible && visual.note.pathId}
-              {@const path = session.pathById.get(visual.note.pathId)}
-              {#if path}
-                <!-- 一條軌道的箭頭合成一個 path；星星走過的箭頭不畫，只留前方那段。
-                     WiFi 是一整面扇形（尖端在中央、兩翼跟著側線），三顆星共用同一個 slideU。 -->
-                <g
-                  class="slide-path"
-                  class:is-selected={session.selectedNoteId === visual.note.id}
-                  class:is-break={visual.note.modifiers.breakSlide}
-                  class:is-each={each.tracks.has(visual.note.id)}
-                  opacity={visual.trackOpacity}
-                >
-                  {#if !isFan(path)}
-                    {#each path.branches as branch, index (index)}
-                      {@render chevrons(stripFor(branch), visual.slideU)}
-                    {/each}
-                  {/if}
-                  {@render chevrons(trackFor(path), visual.slideU)}
-                </g>
-              {/if}
+            {#if visual !== selectedVisual}
+              {@render slideTrack(visual, false)}
             {/if}
           {/each}
+          {#if selectedVisual}
+            {@render slideTrack(selectedVisual, true)}
+          {/if}
         </g>
 
         {#if view.noteMode === 'window' && each.links.length > 0}
@@ -755,6 +865,7 @@
                 aria-label={noteLabel(note, visual)}
                 onclick={() => selectNote(note.id)}
                 onkeydown={(event) => onNoteKey(event, note.id)}
+                {@attach selected && blinkTogether}
               >
                 {#if note.kind === 'touch' || note.kind === 'touchHold'}
                   <!-- Touch 一律停在 Rust 給的落點上，照遊戲畫：四片三角形尖端朝落點、由外往內收攏，
@@ -984,6 +1095,19 @@
                   <circle class="note-dot" cx={center2.x} cy={center2.y} r={len(NOTE_DOT)} />
                 {/if}
 
+                {#if selected}
+                  <!-- 系統設成減少動態效果時不閃，改成外面多一圈同色的框（平常不顯示）。
+                       已經在滑行的 Slide 框跟著星星走。 -->
+                  {#if note.kind === 'hold'}
+                    <path class="select-ring" d={holdPath(note, visual, SELECT_RING_PX)} />
+                  {:else}
+                    {@const ring = selectRing(visual)}
+                    {#if ring}
+                      <circle class="select-ring" cx={ring.at.x} cy={ring.at.y} r={ring.radius} />
+                    {/if}
+                  {/if}
+                {/if}
+
                 {#if tag && visual.tagOpacity > 0}
                   {@const anchor = px(tagAnchor(note, factor))}
                   <!-- 起飛後才淡入，避免內圈放大中的多顆音符標籤擠在盤面中心 -->
@@ -1193,6 +1317,13 @@
 </div>
 
 <style>
+  /* 選取的音符閃爍用（見 .note.is-selected）：要註冊成百分比，瀏覽器才會平滑地補間。 */
+  @property --blink {
+    syntax: '<percentage>';
+    inherits: true;
+    initial-value: 100%;
+  }
+
   .disc-veil {
     --veil-bg: #000;
     display: grid;
@@ -1358,6 +1489,7 @@
    */
   .slide-path {
     --tc: #8d97a6;
+    cursor: pointer;
   }
 
   .slide-path.is-break {
@@ -1480,29 +1612,106 @@
     --tc: var(--g-break-star);
   }
 
+  /*
+   * 選取：不換顏色，用音符自己的顏色一亮一暗地閃（2026-12-12 使用者要求；原本一律換成琥珀，
+   * 照遊戲上色時和 Break、同時押分不出來）。亮的那一端比平常亮一階（混白）、暗的那一端暗很多（混黑），
+   * 在 OKLab 裡混色，色相不變。混白多了 Break 橘會偏粉，像換了顏色，所以主要靠暗的那一端分辨。
+   * --blink 是目前離「亮」多近（100% → 0%）。每個自己指定 --nc 的元素（音符、Touch Hold 的每一片）
+   * 各自換算出 …-lit，畫的時候一律寫 var(--nc-lit, var(--nc))，沒選取時就是原本的顏色。
+   */
   .note.is-selected,
-  .stage-svg.is-colored .note.is-selected,
-  .stage-svg.is-colored .note.is-selected .fan,
-  .stage-svg.is-colored .note.is-selected .quarter {
-    --nc: var(--c-accent);
-    --nd: var(--c-accent);
-    --sc: var(--c-accent);
-    --xc: var(--c-accent);
+  .slide-path.is-selected {
+    --blink-tint: 10%;
+    --blink-keep: 52%;
+    animation: note-blink 480ms ease-in-out infinite alternate;
   }
 
-  .slide-path.is-selected,
-  .stage-svg.is-colored .slide-path.is-selected {
-    --tc: var(--c-accent);
+  .note.is-selected,
+  .note.is-selected .fan,
+  .note.is-selected .quarter {
+    --nc-lit: color-mix(
+      in oklab,
+      color-mix(in oklab, var(--nc), #fff var(--blink-tint)) var(--blink),
+      color-mix(in oklab, var(--nc) var(--blink-keep), #000)
+    );
+    --nd-lit: color-mix(
+      in oklab,
+      color-mix(in oklab, var(--nd), #fff var(--blink-tint)) var(--blink),
+      color-mix(in oklab, var(--nd) var(--blink-keep), #000)
+    );
   }
 
-  .note:focus-visible,
-  .stage-svg.is-colored .note:focus-visible,
-  .stage-svg.is-colored .note:focus-visible .fan,
-  .stage-svg.is-colored .note:focus-visible .quarter {
+  .note.is-selected {
+    --sc-lit: color-mix(
+      in oklab,
+      color-mix(in oklab, var(--sc), #fff var(--blink-tint)) var(--blink),
+      color-mix(in oklab, var(--sc) var(--blink-keep), #000)
+    );
+    --xc-lit: color-mix(
+      in oklab,
+      color-mix(in oklab, var(--xc), #fff var(--blink-tint)) var(--blink),
+      color-mix(in oklab, var(--xc) var(--blink-keep), #000)
+    );
+    --rim-lit: color-mix(in oklab, #fff var(--blink), color-mix(in oklab, #f6f8fc 68%, #000));
+  }
+
+  .slide-path.is-selected {
+    --tc-lit: color-mix(
+      in oklab,
+      color-mix(in oklab, var(--tc), #fff var(--blink-tint)) var(--blink),
+      color-mix(in oklab, var(--tc) var(--blink-keep), #000)
+    );
+  }
+
+  @keyframes note-blink {
+    from {
+      --blink: 100%;
+    }
+    to {
+      --blink: 0%;
+    }
+  }
+
+  .select-ring {
+    display: none;
+    fill: none;
+    stroke: var(--nc-lit);
+    stroke-width: 4;
+    stroke-linejoin: round;
+    pointer-events: none;
+  }
+
+  .note.is-slide.is-active .select-ring {
+    stroke: var(--sc-lit);
+  }
+
+  /* 減少動態效果：停在亮的那一端並多混一點白，外面加一圈框。 */
+  @media (prefers-reduced-motion: reduce) {
+    .note.is-selected,
+    .slide-path.is-selected {
+      --blink-tint: 40%;
+      animation: none;
+    }
+
+    .select-ring {
+      display: inline;
+    }
+  }
+
+  /* 鍵盤焦點。已經選取的音符照樣用自己的顏色閃，不換成焦點色（點過之後再按鍵盤，瀏覽器就會算成鍵盤焦點）。 */
+  /* 用滑鼠點到時也要關：瀏覽器對 SVG 裡的元素，只要有焦點（不限鍵盤）就自己畫一圈 5px 的深色外框，
+     在黑底盤面上是一個看不清的黑框（使用者 2026-12-12 回報）。 */
+  .note:focus {
+    outline: none;
+  }
+
+  .note:focus-visible:not(.is-selected),
+  .stage-svg.is-colored .note:focus-visible:not(.is-selected),
+  .stage-svg.is-colored .note:focus-visible:not(.is-selected) .fan,
+  .stage-svg.is-colored .note:focus-visible:not(.is-selected) .quarter {
     --nc: var(--c-focus);
     --nd: var(--c-focus);
     --xc: var(--c-focus);
-    outline: none;
   }
 
   /* Slide 軌道：沒有中心線，一整排實心的寬「＞」。平常比音符暗一階，音符與手永遠壓在上面。
@@ -1516,7 +1725,7 @@
   }
 
   .slide-chevrons {
-    fill: var(--tc);
+    fill: var(--tc-lit, var(--tc));
   }
 
   /* each 連線：細圓弧，比音符暗一階。 */
@@ -1540,7 +1749,7 @@
   /* Tap：粗環帶，中間挖空；筆寬與 Hold 相同（noteShape 的 BAND_PX），外緣對齊。 */
   .note-ring {
     fill: none;
-    stroke: var(--nc);
+    stroke: var(--nc-lit, var(--nc));
   }
 
   /* 照遊戲上色時疊在環帶上的明暗：每一段（Tap 的四分之一圈、Hold 的一條邊）一筆，
@@ -1552,17 +1761,17 @@
   }
 
   .shade-deep {
-    stop-color: var(--nd);
+    stop-color: var(--nd-lit, var(--nd));
   }
 
   .shade-light {
-    stop-color: var(--nc);
+    stop-color: var(--nc-lit, var(--nc));
   }
 
   /* 照遊戲上色時，環帶外緣的一圈白邊（noteShape 的 RIM_PX）；內緣那一圈細一點。 */
   .note-rim {
     fill: none;
-    stroke: #f6f8fc;
+    stroke: var(--rim-lit, #f6f8fc);
     stroke-width: 3.4;
     stroke-linejoin: miter;
   }
@@ -1573,11 +1782,11 @@
 
   /* Tap 與星星正中心的小點，Hold 尾端也有一顆。 */
   .note-dot {
-    fill: var(--nc);
+    fill: var(--nc-lit, var(--nc));
   }
 
   .note-dot.is-moving {
-    fill: var(--sc);
+    fill: var(--sc-lit, var(--sc));
   }
 
   /* EX：墊在音符底下的一圈柔和光暈（Tap 是圓、Hold 是同形狀外框、星星是星形的外輪廓），
@@ -1585,14 +1794,14 @@
      照遊戲的樣子，使用者 2026-11-23 要求（原本是多一圈細線）。 */
   .note-ex {
     fill: none;
-    stroke: var(--xc);
+    stroke: var(--xc-lit, var(--xc));
     stroke-opacity: 0.88;
     stroke-linejoin: round;
   }
 
   /* 星星：星形環帶，中間挖掉一顆小星（evenodd）。描邊一半壓在底下，露出外緣與孔緣各一圈深色。 */
   .note-star {
-    fill: var(--nc);
+    fill: var(--nc-lit, var(--nc));
     fill-rule: evenodd;
     stroke: #0b0d11;
     stroke-width: 3;
@@ -1601,27 +1810,27 @@
   }
 
   .note-star.is-moving {
-    fill: var(--sc);
+    fill: var(--sc-lit, var(--sc));
   }
 
   /* 照遊戲上色：外面那顆變成白邊，顏色畫在裡面縮一圈的這一層。 */
   .stage-svg.is-colored .note-star {
-    fill: #f6f8fc;
+    fill: var(--rim-lit, #f6f8fc);
   }
 
   .note-star-fill {
-    fill: var(--nc);
+    fill: var(--nc-lit, var(--nc));
     fill-rule: evenodd;
   }
 
   .note-star-fill.is-moving {
-    fill: var(--sc);
+    fill: var(--sc-lit, var(--sc));
   }
 
   /* 空心長條：中間完全挖空，筆寬與 Tap 環帶一致。 */
   .hold-bar {
     fill: none;
-    stroke: var(--nc);
+    stroke: var(--nc-lit, var(--nc));
     stroke-linejoin: miter;
   }
 
@@ -1656,7 +1865,7 @@
   /* Touch：四片圓角的直角三角形，直角那個尖端朝落點；中間挖掉一塊小三角形（evenodd），
      和 Tap 的環帶同一個做法。描邊一半壓在底下，露出外緣與孔緣各一圈深色。 */
   .touch-fan {
-    fill: var(--nc);
+    fill: var(--nc-lit, var(--nc));
     fill-rule: evenodd;
     stroke: #0b0d11;
     stroke-width: 3;
@@ -1666,7 +1875,7 @@
 
   /* 照遊戲上色：外面那一層變成白邊，顏色畫在裡面縮一圈的這一層（平塗，遊戲的三角形幾乎沒有明暗）。 */
   .stage-svg.is-colored .touch-fan {
-    fill: #f6f8fc;
+    fill: var(--rim-lit, #f6f8fc);
     stroke: none;
   }
 
@@ -1679,26 +1888,26 @@
   }
 
   .touch-fan-fill {
-    fill: var(--nc);
+    fill: var(--nc-lit, var(--nc));
     fill-rule: evenodd;
   }
 
   /* 落點正中心的圓點：白邊＋深色描邊，裡面那顆跟著音符的顏色。 */
   .touch-dot-rim {
-    fill: #f6f8fc;
+    fill: var(--rim-lit, #f6f8fc);
     stroke: #0b0d11;
     stroke-width: 3;
     paint-order: stroke;
   }
 
   .touch-dot {
-    fill: var(--nc);
+    fill: var(--nc-lit, var(--nc));
   }
 
   /* Touch 收到位那一刻亮起的圓角方框。 */
   .touch-just {
     fill: none;
-    stroke: #f6f8fc;
+    stroke: var(--rim-lit, #f6f8fc);
     stroke-width: 5;
     stroke-linejoin: round;
   }
@@ -1722,7 +1931,7 @@
 
   .touch-hold-fill {
     fill: none;
-    stroke: var(--nc);
+    stroke: var(--nc-lit, var(--nc));
     stroke-linecap: butt;
     stroke-linejoin: round;
   }
@@ -1764,15 +1973,10 @@
     pointer-events: none;
   }
 
-  /* 判定中、選中：Tap／Hold 的環帶加粗（筆寬寫在元素上），Touch 的深色描邊加粗。 */
+  /* 判定中：Tap／Hold 的環帶加粗（筆寬寫在元素上），Touch 的深色描邊加粗。 */
   .note.is-active .touch-fan,
   .note.is-active .touch-fan-edge {
     stroke-width: 5;
-  }
-
-  .note.is-selected .touch-fan,
-  .note.is-selected .touch-fan-edge {
-    stroke-width: 7;
   }
 
   .note-tag {
