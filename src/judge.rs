@@ -19,7 +19,7 @@ use std::sync::{Mutex, OnceLock};
 /// 指尖接觸半徑（盤面半徑為 1）。Demo 假設。
 pub const FINGER_RADIUS: f64 = 0.06;
 
-/// 感應區代表點到區域邊緣的近似距離，依 resource/maimai.png 的感應區配置量測，取偏小值：
+/// 感應區代表點到區域邊緣的近似距離，依盤面感應區配置圖（參考圖已從 repo 移除）量測，取偏小值：
 /// A 外圈大區、B 內圈五邊形、C 中央圓、D 外緣窄區、E 鍵位之間的菱形。
 fn sensor_size(area: char) -> f64 {
     match area {

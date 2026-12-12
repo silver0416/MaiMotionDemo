@@ -740,7 +740,7 @@
     onclick={onStageClick}
   >
     <g bind:this={zoomLayer} transform={zoomTransform}>
-      <!-- 盤面底圖：純向量繪製（DiscBoard），以校準的圓心與半徑為準，不再使用 maimai.png。 -->
+      <!-- 盤面底圖：純向量繪製（DiscBoard），以校準的圓心與半徑為準，不再使用點陣底圖。 -->
       <DiscBoard {center} radius={discRadius} grid={view.showBoardGrid} />
 
       {#if view.showCalibrationRing}

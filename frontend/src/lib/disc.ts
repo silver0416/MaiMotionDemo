@@ -1,6 +1,6 @@
 import type { Point } from './types';
 
-/** SVG viewBox 的座標系（沿用原本 resource/maimai.png 的像素尺寸；盤面底圖已改為 DiscBoard 向量繪製）。 */
+/** SVG viewBox 的座標系（沿用原本點陣底圖（已從 repo 移除）的像素尺寸；盤面底圖已改為 DiscBoard 向量繪製）。 */
 export const IMAGE_WIDTH = 1014;
 export const IMAGE_HEIGHT = 980;
 
@@ -14,7 +14,7 @@ export interface Calibration {
 }
 
 /**
- * 由 resource/maimai.png 的白色外圈以最小平方圓擬合得到：
+ * 由原本點陣底圖的白色外圈以最小平方圓擬合得到：
  * 圓心 (500.50, 485.50)、半徑 480.03 像素。
  * 盤面位置一律由 Rust 座標換算；底圖（DiscBoard）也以這組圓心與半徑繪製，兩者永遠對齊。
  */
