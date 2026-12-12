@@ -790,6 +790,31 @@ pub struct Solution {
     /// 部分解略過、沒有指派手的音符部分；完整的方案為空（不輸出這個欄位）。
     #[serde(default)]
     pub skipped: Vec<SkippedPart>,
+    /// 姿勢（身體、手肘、手掌方向）：解完之後從兩手軌跡推出來的顯示用資料，不影響分配與評分。
+    /// 舊版存下來的結果沒有這個欄位。
+    #[serde(default)]
+    pub posture: Option<Posture>,
+}
+
+/// 姿勢模型的輸出（src/posture.rs、docs/RULEBOOK.md §11）。座標與盤面相同（圓心 0,0、半徑 1、y 向下），
+/// 角度是從正上方起、順時針為正的度數。只供顯示，參數是 Demo 假設，不是完整的人體模型。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Posture {
+    /// 第一個取樣的時間；第 i 個取樣在 startSeconds + i × stepSeconds（最後一個不超過軌跡結尾）。
+    pub start_seconds: f64,
+    pub step_seconds: f64,
+    /// 肩膀中心到單側肩膀的距離。肩膀連線跟著身體的朝向轉：
+    /// 肩膀在 肩膀中心 ∓ shoulderHalf × (cos 朝向, sin 朝向)。
+    pub shoulder_half: f64,
+    /// 手肘軌道：以肩膀為圓心、這個長度為半徑的弧。
+    pub upper_arm: f64,
+    /// 手肘在軌道上的合法範圍：從身體的正前方（傾斜後）往身體外側轉的角度。
+    pub elbow_min_degrees: f64,
+    pub elbow_max_degrees: f64,
+    /// 每個取樣一列：[肩膀中心 x, 肩膀中心 y, 身體朝向（面向圓心，靠左為正）,
+    /// 左手肘 x, 左手肘 y, 左手掌角度, 右手肘 x, 右手肘 y, 右手掌角度]。
+    pub samples: Vec<[f32; 9]>,
 }
 
 /// 模型本身在這裡走不下去（手被佔用、來不及移動等），部分解先略過、不指派手的音符部分。
@@ -825,6 +850,9 @@ impl Serialize for Solution {
         map.serialize_entry("warnings", &self.warnings)?;
         if !self.skipped.is_empty() {
             map.serialize_entry("skipped", &self.skipped)?;
+        }
+        if let Some(posture) = &self.posture {
+            map.serialize_entry("posture", posture)?;
         }
         map.end()
     }

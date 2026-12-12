@@ -4855,6 +4855,8 @@ fn solve_with(
                 "部分 Touch 由 Touch Group 過半判定連帶完成，沒有實際接觸（標示為「Group 連帶」）。".into(),
             );
         }
+        let left_segments = left.segments.to_vec();
+        let right_segments = right.segments.to_vec();
         solutions.push(Solution {
             id: format!("solution-{}", solutions.len() + 1),
             total_cost: state.cost.total(),
@@ -4879,8 +4881,9 @@ fn solve_with(
             assignments,
             handovers: state.handovers.to_vec(),
             palm_placements,
-            left_segments: left.segments.to_vec(),
-            right_segments: right.segments.to_vec(),
+            posture: crate::posture::compute_posture(&left_segments, &right_segments),
+            left_segments,
+            right_segments,
             config_snapshot: c.clone(),
             warnings,
             skipped,

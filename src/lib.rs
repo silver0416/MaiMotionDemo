@@ -3,6 +3,7 @@ mod geometry;
 mod judge;
 mod model;
 mod parser;
+mod posture;
 pub mod scoring;
 pub mod scoring_v3;
 mod solver;
@@ -17,6 +18,10 @@ pub use annotation::{
 pub use judge::{finger_reach, simulate_route};
 pub use model::*;
 pub use parser::{parse_chart, ParseOutput};
+/// 姿勢模型（顯示用的衍生資料，見 docs/RULEBOOK.md §11）。
+pub use posture::{
+    arm_pose, compute_posture, compute_posture_with, ArmPose, PostureParams, POSTURE_STEP_SECONDS,
+};
 /// Debug-only V3 replay of the Top-1 candidate's ownership, roles and lookahead.
 pub use solver::trace_v3;
 /// 可中斷的分析：旗標設為 true 後，進行中的求解盡快結束。
