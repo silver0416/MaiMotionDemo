@@ -91,6 +91,17 @@
   } from '../lib/touch';
   import { formatClock } from '../lib/format';
   import { pickNote, type PickShape } from '../lib/pick';
+  import {
+    GLOVE_BODY,
+    GLOVE_CUFF,
+    GLOVE_HEIGHT,
+    HAND_DOT_RADIUS,
+    HAND_FRONT_RADIUS,
+    frontArc,
+    gloveAngle,
+  } from '../lib/glove';
+  import { theme } from '../lib/theme.svelte';
+  import { elbowRail, samplePosture } from '../lib/posture';
   import { session } from '../state/session.svelte';
   import { playback } from '../state/playback.svelte';
   import { reducedMotion } from '../lib/press';
@@ -119,9 +130,24 @@
   const gameColors = $derived(view.noteColors ? gameColorStyle(saturation) : undefined);
   const discRadius = $derived(radiusPx(calibration));
 
-  const zoomTransform = $derived(
-    `translate(${center.x} ${center.y}) scale(${view.zoom}) translate(${-center.x} ${-center.y})`,
-  );
+  /**
+   * 姿勢（身體、手肘、手掌方向）：Rust 解完之後算好的資料，這裡只照播放時間取樣。
+   * 舊版存下來的結果沒有這份資料，手套改用 lib/glove.ts 的固定內八角度。
+   */
+  const postureData = $derived(session.solution?.posture ?? null);
+  const posture = $derived(postureData ? samplePosture(postureData, time) : null);
+  /** 「顯示身體與手臂」打開而且有姿勢資料：盤面縮小，讓出下方畫身體與手肘軌道的位置。 */
+  const armsShown = $derived(view.showArms && posture !== null);
+  /** 畫出身體與手臂時盤面縮成這個比例：肩膀中心最多偏到 1.2 左右、肩寬 0.55、上臂 0.75，左右各要 2.3 個半徑。 */
+  const ARMS_SCALE = 0.53;
+
+  const zoomTransform = $derived.by(() => {
+    const zoom = `translate(${center.x} ${center.y}) scale(${view.zoom}) translate(${-center.x} ${-center.y})`;
+    if (!armsShown) return zoom;
+    // 盤面頂端留在畫布頂端，往下多出來的空間給身體。
+    const top = center.y - discRadius * 1.15;
+    return `translate(${center.x} ${12 - MARGIN_TOP}) scale(${ARMS_SCALE}) translate(${-center.x} ${-top}) ${zoom}`;
+  });
 
   const visuals = $derived.by<NoteVisual[]>(() =>
     session.notes.map((note) =>
@@ -649,8 +675,49 @@
     }
   }
 
-  const handMarkerRadius = $derived(len(0.075));
-  // 右手方框畫得比左手圓稍大，交接時兩手位置重疊也看得出兩個標記。
+  /** 手的顯示大小（設定 → 外觀 → 手部尺寸）：1 是原本的大小。只影響畫面，判定用的手掌範圍不變。 */
+  const handScale = $derived(theme.handScale / 100);
+  /** 手套的大小：輪廓的全高是 1，這裡換成畫布上的長度。 */
+  const gloveScale = $derived(len(GLOVE_HEIGHT) * handScale);
+  /** 手套底下墊的深色邊，兩側各露 2（和音符的墊邊一樣寬）；輪廓會被放大，筆寬要除回去。 */
+  const gloveEdge = $derived(4 / gloveScale);
+
+  /** 手部樣式（設定 → 外觀）：白手套，或圓圈加 L／R。 */
+  const gloveStyle = $derived(theme.hands === 'glove');
+
+  /** 手的方向（度，順時針為正）：Rust 算好的手掌角度；沒有姿勢資料的舊結果用固定內八。兩種樣式共用。 */
+  function handDegrees(hand: Hand, at: Point): number {
+    return posture ? (hand === 'L' ? posture.left : posture.right).handDegrees : gloveAngle(hand, at);
+  }
+
+  /** 手套放到手的位置：左手左右鏡射，再轉到手的方向。 */
+  function gloveTransform(hand: Hand, at: Point, point: Point): string {
+    const flip = hand === 'L' ? -gloveScale : gloveScale;
+    return `translate(${point.x} ${point.y}) rotate(${handDegrees(hand, at).toFixed(2)}) scale(${flip} ${gloveScale})`;
+  }
+
+  /** 圓圈樣式的方向弧線：圓圈外側四分之一圈，轉到手指朝的方向。 */
+  const frontArcPath = $derived(frontArc(len(HAND_FRONT_RADIUS)));
+  /** 碰到盤面時那圈虛線的半徑；狀態文字與換手標籤都從這一圈往外排，手放大縮小時跟著移動。 */
+  const contactRadius = $derived(len((gloveStyle ? 0.17 : 0.125) * handScale));
+  const modeOffset = $derived(contactRadius + (gloveStyle ? 31 : 26));
+  const handoverOffset = $derived(contactRadius + (gloveStyle ? 7 : 3));
+
+  /** 從肩膀中心沿著上半身往腰部畫一小段的終點。 */
+  function spineEnd(body: Point, tiltDegrees: number): Point {
+    const tilt = (tiltDegrees * Math.PI) / 180;
+    return { x: body.x - 0.45 * Math.sin(tilt), y: body.y + 0.45 * Math.cos(tilt) };
+  }
+
+  /** 盤面座標的折線 → 畫布上的 path。 */
+  function linePath(points: Point[]): string {
+    return points
+      .map((item, index) => {
+        const at = px(item);
+        return `${index === 0 ? 'M' : 'L'}${at.x.toFixed(1)} ${at.y.toFixed(1)}`;
+      })
+      .join('');
+  }
 
   // 盤面圓幾乎佔滿畫布，額外留白避免標記與文字被裁掉。
   const MARGIN_X = 90;
@@ -1223,6 +1290,79 @@
           {/if}
         </g>
 
+        <!-- 身體與手臂（「顯示身體與手臂」）：身體中心、肩膀、手肘軌道、上臂與前臂。
+             全部取自 Rust 的 solution.posture；畫在手套下面，只是檢查姿勢用的輔助線。 -->
+        {#if armsShown && posture && postureData}
+          <g class="arms" aria-hidden="true">
+            <path class="arm-body" d={linePath([posture.left.shoulder, posture.right.shoulder])} />
+            <!-- 脊椎的一小段：看得出上半身往哪邊傾斜。 -->
+            <path class="arm-spine" d={linePath([posture.body, spineEnd(posture.body, posture.tiltDegrees)])} />
+            <circle class="arm-body-dot" cx={px(posture.body).x} cy={px(posture.body).y} r={len(0.045)} />
+            {#each [['L', posture.left, leftState, view.showLeft], ['R', posture.right, rightState, view.showRight]] as const as [hand, arm, state, shown] (hand)}
+              {#if shown}
+                <g class="arm" class:arm--left={hand === 'L'} class:arm--right={hand === 'R'}>
+                  <path class="arm-rail" d={linePath(elbowRail(postureData, hand, arm.shoulder, posture.tiltDegrees))} />
+                  <path class="arm-upper" d={linePath([arm.shoulder, arm.elbow])} />
+                  {#if state}
+                    <path class="arm-fore" d={linePath([arm.elbow, state.point])} />
+                  {/if}
+                  <circle class="arm-joint" cx={px(arm.shoulder).x} cy={px(arm.shoulder).y} r={len(0.03)} />
+                  <circle class="arm-joint" cx={px(arm.elbow).x} cy={px(arm.elbow).y} r={len(0.04)} />
+                </g>
+              {/if}
+            {/each}
+          </g>
+        {/if}
+
+        <!-- 手（設定 → 外觀 → 手部樣式）：
+             圓圈（預設）＝圓圈加 L／R，外側四分之一圈弧線指向手指朝的方向；手掌＝實心的白手套，袖口是手的顏色。
+             碰到盤面時外面多一圈虛線。位置、狀態都取自 Rust 的 solution，形狀與角度只是顯示。 -->
+        {#snippet handMarker(hand: Hand, state: HandState)}
+          {@const point = px(state.point)}
+          <g
+            class="hand"
+            class:hand--left={hand === 'L'}
+            class:hand--right={hand === 'R'}
+            class:is-contact={state.contacting}
+          >
+            {#if gloveStyle}
+              <g transform={gloveTransform(hand, state.point, point)}>
+                <path class="glove-edge" d={GLOVE_BODY} stroke-width={gloveEdge} />
+                <rect class="glove-edge" {...GLOVE_CUFF} rx={GLOVE_CUFF.height / 2} stroke-width={gloveEdge} />
+                <path class="glove-body" d={GLOVE_BODY} />
+                <rect class="glove-cuff" {...GLOVE_CUFF} rx={GLOVE_CUFF.height / 2} />
+              </g>
+            {:else}
+              <!-- 整組跟著「手部尺寸」縮放；弧線再轉到手指的方向，字不轉。 -->
+              <g transform={`translate(${point.x} ${point.y}) scale(${handScale})`}>
+                <path
+                  class="hand-front"
+                  d={frontArcPath}
+                  transform={`rotate(${handDegrees(hand, state.point).toFixed(2)})`}
+                />
+                <circle class="hand-dot" r={len(HAND_DOT_RADIUS)} />
+                <text class="hand-letter" text-anchor="middle" dominant-baseline="central">{hand}</text>
+              </g>
+            {/if}
+            {#if state.contacting}
+              <circle class="contact-ring" cx={point.x} cy={point.y} r={contactRadius} />
+            {/if}
+            <text class="hand-mode" x={point.x} y={point.y + modeOffset} text-anchor="middle">
+              {MODE_LABEL[state.mode] ?? state.mode}
+            </text>
+          </g>
+        {/snippet}
+
+        <g class="hands">
+          {#if view.showRight && rightState}
+            {@render handMarker('R', rightState)}
+          {/if}
+          {#if view.showLeft && leftState}
+            {@render handMarker('L', leftState)}
+          {/if}
+        </g>
+
+        <!-- 換手標記畫在手上面：兩隻手疊在交接點時，菱形與文字才不會被蓋住。 -->
         {#if view.showHandovers}
           <g class="handovers">
             {#each handoverMarkers as marker (marker.key)}
@@ -1237,7 +1377,7 @@
                   <text
                     class="handover-label"
                     x={point.x}
-                    y={point.y - len(0.11)}
+                    y={point.y - handoverOffset}
                     text-anchor="middle"
                   >
                     {marker.label === '互換' ? '兩手互換' : `換手 ${marker.label}`}
@@ -1247,35 +1387,6 @@
             {/each}
           </g>
         {/if}
-
-        <g class="hands">
-          {#if view.showRight && rightState}
-            {@const point = px(rightState.point)}
-            <g class="hand hand--right" class:is-contact={rightState.contacting}>
-              <circle cx={point.x} cy={point.y} r={handMarkerRadius} />
-              {#if rightState.contacting}
-                <circle class="contact-ring" cx={point.x} cy={point.y} r={len(0.115)} />
-              {/if}
-              <text x={point.x} y={point.y} text-anchor="middle" dominant-baseline="central">R</text>
-              <text class="hand-mode" x={point.x} y={point.y + len(0.17)} text-anchor="middle">
-                {MODE_LABEL[rightState.mode] ?? rightState.mode}
-              </text>
-            </g>
-          {/if}
-          {#if view.showLeft && leftState}
-            {@const point = px(leftState.point)}
-            <g class="hand hand--left" class:is-contact={leftState.contacting}>
-              <circle cx={point.x} cy={point.y} r={handMarkerRadius} />
-              {#if leftState.contacting}
-                <circle class="contact-ring" cx={point.x} cy={point.y} r={len(0.115)} />
-              {/if}
-              <text x={point.x} y={point.y} text-anchor="middle" dominant-baseline="central">L</text>
-              <text class="hand-mode" x={point.x} y={point.y + len(0.17)} text-anchor="middle">
-                {MODE_LABEL[leftState.mode] ?? leftState.mode}
-              </text>
-            </g>
-          {/if}
-        </g>
       {/if}
     </g>
   </svg>
@@ -2121,75 +2232,166 @@
     fill: var(--c-right);
   }
 
-  .hand circle {
+  /* 身體與手臂的輔助線（「顯示身體與手臂」）。身體與軌道用盤面的中性灰，手臂用手色；
+     盤面這時是縮小的，線畫粗一點才看得清楚。 */
+  .arm-body {
+    fill: none;
+    stroke: #8d97a6;
+    stroke-width: 10;
+    stroke-linecap: round;
+  }
+
+  .arm-spine {
+    fill: none;
+    stroke: #8d97a6;
+    stroke-width: 6;
+    stroke-linecap: round;
+  }
+
+  .arm-body-dot {
+    fill: #c8d1de;
+  }
+
+  .arm-rail {
+    fill: none;
+    stroke: #4d5765;
+    stroke-width: 6;
+    stroke-dasharray: 18 14;
+    stroke-linecap: round;
+  }
+
+  .arm-upper,
+  .arm-fore {
+    fill: none;
+    stroke-width: 8;
+    stroke-linecap: round;
+    opacity: 0.7;
+  }
+
+  .arm-joint {
+    stroke: #000;
+    stroke-width: 3;
+  }
+
+  .arm--left .arm-upper,
+  .arm--left .arm-fore {
+    stroke: var(--c-left);
+  }
+
+  .arm--left .arm-joint {
+    fill: var(--c-left);
+  }
+
+  .arm--right .arm-upper,
+  .arm--right .arm-fore {
+    stroke: var(--c-right);
+  }
+
+  .arm--right .arm-joint {
+    fill: var(--c-right);
+  }
+
+  /* 手：實心的白手套，袖口是手的顏色（輪廓在 lib/glove.ts，方向來自 Rust 的姿勢資料）。
+     底下墊一圈深色邊，疊到白色的音符或另一隻手時才分得開。 */
+  .glove-edge {
+    fill: #0b0d11;
+    stroke: #0b0d11;
+    stroke-linejoin: round;
+  }
+
+  .glove-body {
+    fill: #f6f8fc;
+  }
+
+  .hand--left .glove-cuff {
+    fill: var(--c-left);
+  }
+
+  .hand--right .glove-cuff {
+    fill: var(--c-right);
+  }
+
+  /* 圓圈樣式：深色底的圓圈加 L／R，碰到盤面時圓圈填滿手的顏色。
+     外側四分之一圈的弧線指向手指朝的方向；弧線不墊深色邊（使用者 2026-12-12 指定）。 */
+  .hand-dot {
     fill: #11151a;
     stroke-width: 6;
   }
 
-  .hand text {
+  .hand-letter {
     font-family: var(--font-mono);
     font-size: 34px;
     font-weight: 700;
-    fill: #ffffff;
     paint-order: stroke;
     stroke: #000;
     stroke-width: 6px;
   }
 
-  .hand-mode {
-    font-size: 24px !important;
-    font-weight: 600 !important;
+  .hand-front {
+    fill: none;
+    stroke-width: 5;
+    stroke-linecap: round;
   }
 
-  .hand--left circle {
+  .hand--left .hand-dot,
+  .hand--left .hand-front {
     stroke: var(--c-left);
   }
 
-  .hand--left text {
-    fill: var(--c-left);
-  }
-
-  .hand--right circle {
+  .hand--right .hand-dot,
+  .hand--right .hand-front {
     stroke: var(--c-right);
   }
 
-  .hand--right text {
-    fill: var(--c-right);
-  }
-
-  .hand--left.is-contact circle {
+  .hand--left .hand-letter {
     fill: var(--c-left);
   }
 
-  .hand--right.is-contact circle {
+  .hand--right .hand-letter {
     fill: var(--c-right);
   }
 
-  .hand--left.is-contact > text {
+  .hand--left.is-contact .hand-dot {
+    fill: var(--c-left);
+  }
+
+  .hand--right.is-contact .hand-dot {
+    fill: var(--c-right);
+  }
+
+  .hand.is-contact .hand-letter {
     fill: #0b0d11;
     stroke-width: 0;
   }
 
-  .hand--right.is-contact > text {
-    fill: #0b0d11;
-    stroke-width: 0;
+  .hand-mode {
+    font-family: var(--font-mono);
+    font-size: 24px;
+    font-weight: 600;
+    paint-order: stroke;
+    stroke: #000;
+    stroke-width: 6px;
   }
 
-  .hand--left.is-contact .hand-mode {
+  .hand--left .hand-mode {
     fill: var(--c-left);
-    stroke: #000;
-    stroke-width: 6px;
   }
 
-  .hand--right.is-contact .hand-mode {
+  .hand--right .hand-mode {
     fill: var(--c-right);
-    stroke: #000;
-    stroke-width: 6px;
   }
 
   .contact-ring {
-    fill: none !important;
-    stroke-width: 3 !important;
+    fill: none;
+    stroke-width: 3;
     stroke-dasharray: 8 7;
+  }
+
+  .hand--left .contact-ring {
+    stroke: var(--c-left);
+  }
+
+  .hand--right .contact-ring {
+    stroke: var(--c-right);
   }
 </style>

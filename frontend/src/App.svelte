@@ -11,7 +11,7 @@
   import RecordsPanel from './components/RecordsPanel.svelte';
   import NewChartDialog from './components/NewChartDialog.svelte';
   import SearchDialog from './components/SearchDialog.svelte';
-  import SettingsDialog from './components/SettingsDialog.svelte';
+  import SettingsDialog, { type SettingsFocus } from './components/SettingsDialog.svelte';
   import ResizeHandle from './components/ResizeHandle.svelte';
   import Toaster from './components/Toaster.svelte';
   import ImportDialog from './components/ImportDialog.svelte';
@@ -42,6 +42,7 @@
   import { showConciseIntroOnce } from './state/conciseIntro';
   import { showDiscDefaultsIntroOnce } from './state/discDefaultsIntro';
   import { showApproachIntroOnce } from './state/approachIntro';
+  import { showHandStyleIntroOnce } from './state/handStyleIntro';
   import { showCloudSyncIntroOnce } from './state/cloudSyncIntro';
 
   type Tab = 'solution' | 'note' | 'config' | 'view' | 'annotate';
@@ -124,6 +125,8 @@
   let dialogOpen = $state(false);
   let searchOpen = $state(false);
   let settingsOpen = $state(false);
+  /** 要設定頁打開時直接切到某個分類、捲到某一段（通知上的「開啟設定」用）；nonce 每次加一。 */
+  let settingsFocus = $state<SettingsFocus | null>(null);
 
   // 雲端同步（只有桌面版）：已經連結就開始即時同步；通知上按「前往查看」時打開設定頁（設定頁自己切到雲端同步分類）。
   // 讀完連結狀態後，沒連結的人第一次開啟（新安裝或更新上來）跳一次介紹通知（見 state/cloudSyncIntro.ts）。
@@ -287,6 +290,13 @@
     document
       .getElementById('note-display-settings')
       ?.scrollIntoView({ block: 'start', behavior: reducedMotion() ? 'auto' : 'smooth' });
+  });
+
+  // 盤面上的手可以換成手掌樣式（預設仍是圓圈）：更新上來的人第一次開啟時跳一次通知，
+  // 上面是手掌的示意圖，按「開啟設定」直接到設定頁的「手部樣式」（見 state/handStyleIntro.ts）。
+  void showHandStyleIntroOnce(() => {
+    settingsFocus = { section: 'appearance', anchor: 'settings-hands', nonce: (settingsFocus?.nonce ?? 0) + 1 };
+    settingsOpen = true;
   });
 
   // 每次開啟都自動檢查一次更新；有新版才提示，失敗靜默忽略。從舊版更新過來時先自動刪掉舊版。
@@ -574,7 +584,7 @@
     onAnnotationImported={() => (tab = 'annotate')}
   />
   <SearchDialog bind:open={searchOpen} />
-  <SettingsDialog bind:open={settingsOpen} />
+  <SettingsDialog bind:open={settingsOpen} focus={settingsFocus} />
   <ImportDialog />
   <ReleaseNotesDialog />
   <Toaster />

@@ -1,5 +1,25 @@
+<script module lang="ts">
+  export type SettingsSection =
+    | 'about'
+    | 'appearance'
+    | 'keys'
+    | 'errors'
+    | 'video'
+    | 'export'
+    | 'plugins'
+    | 'sync'
+    | 'data';
+
+  /** 打開設定頁時直接切到某個分類、捲到某一段（元素 id）；nonce 換了才算一次新的要求。 */
+  export interface SettingsFocus {
+    section: SettingsSection;
+    anchor?: string;
+    nonce: number;
+  }
+</script>
+
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import Icon, { type IconName } from './Icon.svelte';
   import PluginSection from './PluginSection.svelte';
   import CloudSyncSection from './CloudSyncSection.svelte';
@@ -30,7 +50,16 @@
   import { VideoLibrary } from '../state/videoLibrary.svelte';
   import { formatDuration } from '../lib/video';
   import { segmented } from '../lib/segmented';
-  import { APPEARANCES, DARK_PALETTES, LIGHT_PALETTE, theme } from '../lib/theme.svelte';
+  import {
+    APPEARANCES,
+    DARK_PALETTES,
+    HAND_SCALE_RANGE,
+    HAND_STYLES,
+    LIGHT_PALETTE,
+    theme,
+  } from '../lib/theme.svelte';
+  import NumberField from './NumberField.svelte';
+  import { GLOVE_BODY, GLOVE_CUFF, frontArc } from '../lib/glove';
   import { keymap } from '../lib/keymap.svelte';
   import {
     SHORTCUT_GROUPS,
@@ -44,11 +73,12 @@
 
   interface Props {
     open: boolean;
+    focus?: SettingsFocus | null;
   }
 
-  let { open = $bindable() }: Props = $props();
+  let { open = $bindable(), focus = null }: Props = $props();
 
-  type Section = 'about' | 'appearance' | 'keys' | 'errors' | 'video' | 'export' | 'plugins' | 'sync' | 'data';
+  type Section = SettingsSection;
   const SECTIONS: { id: Section; label: string; icon: IconName; desktop?: boolean }[] = [
     { id: 'about', label: '版本與更新', icon: 'info' },
     { id: 'appearance', label: '外觀', icon: 'palette' },
@@ -183,6 +213,26 @@
     if (request === seenSyncRequest) return;
     seenSyncRequest = request;
     untrack(() => pickSection('sync'));
+  });
+
+  // 通知上的「開啟設定」：切到指定的分類，等畫面換好再捲到那一段（App 會把設定頁打開）。
+  let seenFocus = untrack(() => focus?.nonce ?? 0);
+  $effect(() => {
+    const request = focus;
+    if (!request || request.nonce === seenFocus) return;
+    seenFocus = request.nonce;
+    untrack(() => {
+      pickSection(request.section);
+      if (!request.anchor) return;
+      const anchor = request.anchor;
+      void tick().then(() =>
+        requestAnimationFrame(() =>
+          document
+            .getElementById(anchor)
+            ?.scrollIntoView({ block: 'start', behavior: reducedMotion() ? 'auto' : 'smooth' }),
+        ),
+      );
+    });
   });
 
   /** 外掛分類（只有桌面版）；Esc 與重新開啟時先收掉它還沒按第二次的確認。 */
@@ -699,6 +749,68 @@
         {/if}
       </section>
 
+      <section class="block" aria-labelledby="settings-hands">
+        <div class="block-head">
+          <h3 id="settings-hands">手部樣式</h3>
+        </div>
+        <div class="palettes" role="radiogroup" aria-labelledby="settings-hands">
+          {#each HAND_STYLES as item (item.id)}
+            <button
+              class="hand-style"
+              role="radio"
+              aria-checked={theme.hands === item.id}
+              onclick={() => theme.setHands(item.id)}
+            >
+              <!-- 示意圖：縮小的盤面一角，左右手各一隻、稍微內八。和盤面一樣固定黑底。 -->
+              <svg class="hand-style-art" viewBox="0 0 200 112" aria-hidden="true">
+                <rect class="art-board" width="200" height="112" />
+                {#each [['left', 64, 12], ['right', 136, -12]] as const as [side, x, degrees] (side)}
+                  <g class={`art-hand art-hand--${side}`} transform={`translate(${x} 58) rotate(${degrees})`}>
+                    {#if item.id === 'glove'}
+                      <g transform={`scale(${side === 'left' ? -66 : 66} 66)`}>
+                        <path class="art-glove" d={GLOVE_BODY} />
+                        <rect class="art-cuff" {...GLOVE_CUFF} rx={GLOVE_CUFF.height / 2} />
+                      </g>
+                    {:else}
+                      <path class="art-front" d={frontArc(27)} />
+                      <circle class="art-dot" r="20" />
+                      <!-- 字母不跟著轉。 -->
+                      <text
+                        class="art-letter"
+                        transform={`rotate(${-degrees})`}
+                        text-anchor="middle"
+                        dominant-baseline="central"
+                      >
+                        {side === 'left' ? 'L' : 'R'}
+                      </text>
+                    {/if}
+                  </g>
+                {/each}
+              </svg>
+              <span class="hand-style-text">
+                <span class="palette-name">
+                  {item.label}
+                  {#if theme.hands === item.id}<Icon name="check" size={14} />{/if}
+                </span>
+                <span class="palette-hint help">{item.hint}</span>
+              </span>
+            </button>
+          {/each}
+        </div>
+        <div class="hand-scale">
+          <NumberField
+            label="手部尺寸"
+            hint="只改變盤面上手的顯示大小，不影響左右手分配與判定。"
+            value={theme.handScale}
+            min={HAND_SCALE_RANGE.min}
+            max={HAND_SCALE_RANGE.max}
+            step={HAND_SCALE_RANGE.step}
+            unit="%"
+            onValue={(value) => theme.setHandScale(value)}
+          />
+        </div>
+      </section>
+
       <section class="block" aria-labelledby="settings-help">
         <div class="block-head">
           <h3 id="settings-help">說明文字</h3>
@@ -1186,6 +1298,102 @@
   .palette[aria-checked='true'] {
     border-color: var(--c-primary);
     background: var(--c-control-hover);
+  }
+
+  /* 手部樣式卡：上面是示意圖（貼齊卡片邊緣、固定黑底，和盤面一樣），下面是名稱與說明。
+     狀態和配色卡一致：選中時框線用主色。 */
+  .hand-style {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    padding: 0;
+    overflow: hidden;
+    border: 1px solid transparent;
+    border-radius: var(--radius-item);
+    background: var(--c-control);
+    color: var(--c-text);
+    text-align: left;
+    cursor: pointer;
+    transition:
+      background-color 120ms ease,
+      border-color 160ms ease,
+      transform 90ms ease-out;
+  }
+
+  .hand-style:hover {
+    background: var(--c-control-hover);
+  }
+
+  .hand-style:active {
+    transform: scale(0.98);
+  }
+
+  .hand-style[aria-checked='true'] {
+    border-color: var(--c-primary);
+    background: var(--c-control-hover);
+  }
+
+  .hand-scale {
+    max-width: 360px;
+  }
+
+  .hand-style-art {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
+  .hand-style-text {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 14px 12px;
+  }
+
+  /* 示意圖裡的顏色和盤面一致：固定的黑底與中性色，手色跟著配色。 */
+  .art-board {
+    fill: #000;
+  }
+
+  .art-glove {
+    fill: #f6f8fc;
+  }
+
+  .art-dot {
+    fill: #11151a;
+    stroke-width: 3.2;
+  }
+
+  .art-front {
+    fill: none;
+    stroke-width: 2.8;
+    stroke-linecap: round;
+  }
+
+  .art-letter {
+    font-family: var(--font-mono);
+    font-size: 18px;
+    font-weight: 700;
+  }
+
+  .art-hand--left .art-cuff,
+  .art-hand--left .art-letter {
+    fill: var(--c-left);
+  }
+
+  .art-hand--left .art-dot,
+  .art-hand--left .art-front {
+    stroke: var(--c-left);
+  }
+
+  .art-hand--right .art-cuff,
+  .art-hand--right .art-letter {
+    fill: var(--c-right);
+  }
+
+  .art-hand--right .art-dot,
+  .art-hand--right .art-front {
+    stroke: var(--c-right);
   }
 
   .palette-swatches {

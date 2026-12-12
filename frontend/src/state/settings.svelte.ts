@@ -29,6 +29,7 @@ const VIEW_KEYS = [
   'showFireworks',
   'showHandovers',
   'showPalms',
+  'showArms',
   'showButtons',
   'showBoardGrid',
   'showCalibrationRing',

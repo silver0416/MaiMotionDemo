@@ -50,6 +50,8 @@ export class ViewSettings {
   showHandovers = $state(true);
   /** 手掌覆蓋區：畫面開關而已，覆蓋範圍與時間一律由 Rust 的 palmPlacements 決定。 */
   showPalms = $state(true);
+  /** 把姿勢模型的身體、手肘軌道與手臂畫出來（盤面會縮小讓出位置）。預設關閉，調整與檢查姿勢時才開。 */
+  showArms = $state(false);
   showButtons = $state(true);
   /** 盤面裡面的格線（內圈 16 塊感應區磚與外區的點線）。預設關掉（同上），只留外環與八個鍵位白點。 */
   showBoardGrid = $state(false);

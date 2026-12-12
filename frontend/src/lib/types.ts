@@ -324,6 +324,27 @@ interface SolutionBase {
   warnings: string[];
   /** 部分解：模型在這裡走不下去、先略過不指派手的音符部分；完整的方案沒有這個欄位。 */
   skipped?: SkippedPart[];
+  /** 姿勢（身體、手肘、手掌方向）：Rust 解完之後算的顯示用資料；舊版存下來的結果沒有。 */
+  posture?: Posture;
+}
+
+/**
+ * 姿勢模型的輸出（Rust 的 src/posture.rs）。座標與盤面相同（圓心 0,0、半徑 1、y 向下），
+ * 角度是從正上方起、順時針為正的度數。只供顯示，是 Demo 的假設，不是完整的人體模型。
+ */
+export interface Posture {
+  /** 第 i 個取樣在 startSeconds + i × stepSeconds。 */
+  startSeconds: number;
+  stepSeconds: number;
+  /** 肩膀中心到單側肩膀的距離；肩膀連線跟著身體的朝向轉。 */
+  shoulderHalf: number;
+  /** 手肘軌道：以肩膀為圓心、這個長度為半徑的弧。 */
+  upperArm: number;
+  /** 手肘在軌道上的合法範圍：從身體的正前方（傾斜後）往身體外側轉的角度。 */
+  elbowMinDegrees: number;
+  elbowMaxDegrees: number;
+  /** 每個取樣一列：[肩膀中心 x, 肩膀中心 y, 身體朝向, 左手肘 x, 左手肘 y, 左手掌角度, 右手肘 x, 右手肘 y, 右手掌角度]。 */
+  samples: number[][];
 }
 
 /** 模型本身走不下去（手被佔用、來不及移動等）而略過的音符部分。 */

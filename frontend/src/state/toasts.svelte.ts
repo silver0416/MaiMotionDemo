@@ -3,7 +3,7 @@ import type { IconName } from '../components/Icon.svelte';
 export type ToastTone = 'busy' | 'ok' | 'warn' | 'error' | 'info';
 
 /** 通知上方的示意圖（Toaster 依名稱挑元件）。 */
-export type ToastArt = 'slide-to-cloud';
+export type ToastArt = 'slide-to-cloud' | 'hand-glove';
 
 export interface ToastAction {
   label: string;

@@ -2,6 +2,7 @@
   import { fly } from 'svelte/transition';
   import Icon, { type IconName } from './Icon.svelte';
   import SlideToCloudArt from './SlideToCloudArt.svelte';
+  import HandGloveArt from './HandGloveArt.svelte';
   import { toasts, type Toast, type ToastTone } from '../state/toasts.svelte';
 
   const TONE_ICON: Record<ToastTone, IconName> = {
@@ -28,7 +29,7 @@
       {#if toast.art}
         <!-- 有示意圖的通知：圖在上面滿版，下面的文字與按鈕和一般通知一樣。 -->
         <div class="toast-art">
-          {#if toast.art === 'slide-to-cloud'}<SlideToCloudArt />{/if}
+          {#if toast.art === 'slide-to-cloud'}<SlideToCloudArt />{:else if toast.art === 'hand-glove'}<HandGloveArt />{/if}
         </div>
         <div class="toast-row">{@render content(toast)}</div>
       {:else}

@@ -169,6 +169,15 @@
         </span>
       </label>
       <label class="check">
+        <input type="checkbox" bind:checked={view.showArms} />
+        <span>
+          顯示身體與手臂
+          <span class="field-hint help">
+            畫出推測的身體位置、手肘能移動的軌道與手臂，盤面會縮小讓出位置。只是從兩手位置推回去的假設，不是真人的站姿。
+          </span>
+        </span>
+      </label>
+      <label class="check">
         <input type="checkbox" bind:checked={view.showButtons} />
         <span>顯示 1–8 鍵位編號</span>
       </label>
