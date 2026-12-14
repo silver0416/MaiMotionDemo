@@ -37,7 +37,7 @@
 
 ## 授權
 
-Copyright (C) 2026 Maimaindex project
+Copyright (C) 2026 maidx project
 
 本專案的程式碼以 [GNU Affero General Public License v3.0](LICENSE)（AGPL-3.0）授權。任何人都可以使用、修改與散布；散布修改後的版本，或以修改後的版本提供網路服務時，必須以相同授權公開完整原始碼。本程式不附任何擔保，詳見授權全文。
 

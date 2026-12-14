@@ -176,7 +176,7 @@
       <p>本手冊對應 App 版本 <span class="mono">v{SITE.appVersion}</span></p>
       <p><a class="foot-link" href="/privacy">隱私權政策</a></p>
       <p>
-        © 2026 Maimaindex project，程式以
+        © 2026 maidx project，程式以
         <a class="foot-link" href="https://www.gnu.org/licenses/agpl-3.0.html" target="_blank" rel="noopener"
           >AGPL-3.0<span class="sr-only">（在新分頁開啟）</span></a
         >

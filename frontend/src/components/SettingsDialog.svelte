@@ -695,7 +695,7 @@
         <dt>本程式</dt>
         <dd>
           <span class="credit">
-            © 2026 Maimaindex project，以 <button
+            © 2026 maidx project，以 <button
               class="linkish"
               onclick={() => void openExternalUrl('https://www.gnu.org/licenses/agpl-3.0.html')}>AGPL-3.0</button
             > 授權：不附擔保，可依條款再散布。<button
