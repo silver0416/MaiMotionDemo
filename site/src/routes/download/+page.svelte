@@ -175,15 +175,15 @@
               {:else if asset.platform === 'macos'}
                 <li>解壓縮後開啟。</li>
                 <li>沒有簽章：第一次開啟要在 Finder 對程式按右鍵，選「打開」，再確認一次。</li>
-                <li>程式內的自動更新只支援 Windows，有新版時回到這一頁下載。</li>
+                <li>程式內的自動更新不支援 macOS，有新版時回到這一頁下載。</li>
               {:else if asset.platform === 'linux-appimage'}
                 <li>
                   先加上執行權限再開啟：在終端機執行 <code>chmod +x MaiMotionDemo-*.AppImage</code>，或在檔案管理員的「內容／權限」裡勾選允許執行。
                 </li>
-                <li>程式內的自動更新只支援 Windows，有新版時回到這一頁下載。</li>
+                <li>有新版時可以在程式裡直接更新。</li>
               {:else}
                 <li>Debian／Ubuntu 系統可用的套件，用系統的套件工具安裝。</li>
-                <li>程式內的自動更新只支援 Windows，有新版時回到這一頁下載。</li>
+                <li>有新版時可以在程式裡直接更新。</li>
               {/if}
             </ul>
 
