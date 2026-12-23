@@ -1123,6 +1123,12 @@ impl<'a> Context<'a> {
         Ok(())
     }
 
+    /// 搜尋結束後改寫過動作的路線：各項成本整條重算。
+    pub fn rescore(&self, state: &mut State) -> Result<(), Diagnostic> {
+        state.v3.parts = self.recompute(state)?;
+        self.refresh(state)
+    }
+
     /// 學權重用：以目前的權重重算這條路線的總成本。
     pub fn total(&self, state: &State) -> Result<f64, Diagnostic> {
         let parts = self.recompute(state)?;

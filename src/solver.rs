@@ -1,3 +1,4 @@
+mod glide;
 mod tracking;
 mod v2;
 mod v3;
@@ -4034,7 +4035,7 @@ fn solve_with(
     c: &SolverConfig,
     relaxed: bool,
     leave: Leave,
-    trace: Option<&mut Vec<String>>,
+    mut trace: Option<&mut Vec<String>>,
     rules: Option<&HandRules>,
     // 照標註略過模式：只違反標註的那一組不停下，擱著標記接下去。
     mut skip: Option<&mut Skipping>,
@@ -4896,32 +4897,46 @@ fn solve_with(
         }
     }
     beam.sort_by(|a, b| compare_states(a, b, c, true));
-    if let (Some(lines), Some(context), Some(best)) = (trace, &v3_context, beam.first()) {
-        *lines = context.trace(best)?;
-    }
-    if let (true, Some(best)) = (c.is_v3(), beam.first()) {
-        let probes = PROBES.with(|cell| cell.borrow().as_ref().map(|(p, _)| p.clone()));
-        if let Some(probes) = probes.filter(|p| !p.is_empty()) {
-            let mut totals = Vec::with_capacity(probes.len());
-            for probe in probes {
-                totals.push(crate::scoring_v3::with_tuning(probe, || {
-                    v3::Context::new(chart, c)?.total(best)
-                })?);
-            }
-            PROBES.with(|cell| {
-                if let Some((_, slot)) = cell.borrow_mut().as_mut() {
-                    *slot = totals;
-                }
-            });
-        }
-    }
     let mut solutions = vec![];
     let mut signatures = std::collections::BTreeSet::new();
-    for state in beam {
+    for mut state in beam {
         let assignments = merge_assignments(state.assignments.to_vec());
         let signature = serde_json::to_string(&assignments).unwrap();
         if !signatures.insert(signature) {
             continue;
+        }
+        // 排序與分配都定了才決定哪些滑移其實該抬手，成本再照改過的動作重算。
+        let searched = state.clone();
+        if glide::settle(chart, &mut state, c) {
+            if let Some(context) = &v2_context {
+                context.update(&searched, &mut state)?;
+                context.verify(&state)?;
+            } else if let Some(context) = &v3_context {
+                context.rescore(&mut state)?;
+            } else {
+                let [left, right] = [0, 1].map(|i| state.arms[i].segments.to_vec());
+                state.cost.cross = cross_cost(&left, &right, c);
+            }
+        }
+        // 第一個就是最佳的路線：除錯追蹤與學權重的重算都看改過的動作，才會和回報的分數一致。
+        if let (true, Some(context)) = (solutions.is_empty(), &v3_context) {
+            if let Some(lines) = trace.take() {
+                *lines = context.trace(&state)?;
+            }
+            let probes = PROBES.with(|cell| cell.borrow().as_ref().map(|(p, _)| p.clone()));
+            if let Some(probes) = probes.filter(|p| !p.is_empty()) {
+                let mut totals = Vec::with_capacity(probes.len());
+                for probe in probes {
+                    totals.push(crate::scoring_v3::with_tuning(probe, || {
+                        v3::Context::new(chart, c)?.total(&state)
+                    })?);
+                }
+                PROBES.with(|cell| {
+                    if let Some((_, slot)) = cell.borrow_mut().as_mut() {
+                        *slot = totals;
+                    }
+                });
+            }
         }
         let mut palm_placements = state.palms.to_vec();
         palm_placements.extend(state.active_palms.iter().flatten().cloned());
