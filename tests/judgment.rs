@@ -178,6 +178,33 @@ fn holds_are_kept_to_the_end_by_default() {
     }
 }
 
+/// 整首只有一處要提早放手（兩手都按著 Hold、結束前又來雙押）時，只有那一處的 Hold 提早放，
+/// 前後的照常按到結尾；不因為一處走不下去就讓全曲的 Hold 都提早放。
+#[test]
+fn holds_are_released_early_only_where_it_is_stuck() {
+    let plain = "{4}2h[4:1],3h[4:1],2h[4:1],1h[4:1],";
+    let stuck = "{20}1h[4:2]/8h[4:2],,,,,,,,,3/6,,,,,,,,,,,";
+    let r = ok(
+        &format!("(120){plain}{stuck}{plain}{{1}},E"),
+        SolverConfig::v3(),
+    );
+    let (chart, solution) = (r.chart.as_ref().unwrap(), &r.solutions[0]);
+    let mut early: Vec<&str> = [&solution.left_segments, &solution.right_segments]
+        .into_iter()
+        .flatten()
+        .filter(|s| s.mode == "hold")
+        .filter_map(|s| {
+            let hold = chart
+                .notes
+                .iter()
+                .find(|n| Some(&n.id) == s.note_id.as_ref())?;
+            (s.end_seconds < hold.end_seconds - 1e-6).then_some(hold.key.as_str())
+        })
+        .collect();
+    early.sort();
+    assert_eq!(early, ["2.000|hold|1", "2.000|hold|8"]);
+}
+
 #[test]
 fn tracking_hand_brushes_touch_on_its_path() {
     for c in configs() {

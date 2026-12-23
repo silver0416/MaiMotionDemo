@@ -16,6 +16,14 @@ fn request(ml: Option<&str>) -> AnalyzeRequest {
     }
 }
 
+/// 參考檔的輸入是 2026-12-21 以前的 V3 手順：那時整首要放寬 Hold 才解得出來時，全曲的 Hold 都可以
+/// 提早放手，和打開 holdEarlyRelease 的解相同。
+fn reference_input() -> AnalyzeRequest {
+    let mut request = request(None);
+    request.solver_config.hold_early_release = true;
+    request
+}
+
 #[test]
 fn builtin_models_load() {
     for id in MODEL_IDS {
@@ -127,7 +135,7 @@ fn group_inference_matches_pytorch() {
     let model = TemotoModel::builtin("temoto-1-ruri").unwrap();
     let chart = parse_chart(CHART, 0.0).unwrap().chart;
     let input = with_tuning(model.tuning().unwrap(), || {
-        let v3 = analyze_chart(request(None));
+        let v3 = analyze_chart(reference_input());
         features(&chart, v3.solutions.first())
     });
     let keys: Vec<&str> = input
@@ -173,7 +181,7 @@ fn inference_matches_pytorch() {
         group_auto: 0.0,
         ..TuningV3::default()
     }));
-    let v3 = with_tuning(then, || analyze_chart(request(None)));
+    let v3 = with_tuning(then, || analyze_chart(reference_input()));
     let input = features(&chart, v3.solutions.first());
     let keys: Vec<&str> = input
         .order

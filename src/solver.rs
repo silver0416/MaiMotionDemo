@@ -325,6 +325,12 @@ struct Relief {
     glided: bool,
 }
 
+thread_local! {
+    /// 整首放寬 Hold 提早放手時，只有這些時間範圍附近的 Hold 可以（見 solve_nearby）；None 為不限。
+    static HOLD_SPANS: std::cell::RefCell<Option<Vec<(f64, f64)>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// Hold／Touch Hold 最早可以放手而不影響判定的時間。關閉 holdEarlyRelease 時一律按到結尾。
 fn earliest_release(note: &Note, c: &SolverConfig) -> f64 {
     if !c.hold_early_release {
@@ -337,10 +343,24 @@ fn earliest_release(note: &Note, c: &SolverConfig) -> f64 {
     } * JUDGE_FRAME;
     let tail = HOLD_TAIL_FRAMES * JUDGE_FRAME;
     let duration = note.end_seconds - note.time_seconds;
-    if duration <= head + tail + EPS {
+    let release = if duration <= head + tail + EPS {
         note.time_seconds + c.contact_seconds.min(duration)
     } else {
         note.end_seconds - tail
+    };
+    // Touch 與 Slide 都可以晚一點接上，所以走不下去的時刻之後、晚接區間內才放手的 Hold 也算附近。
+    let late = TOUCH_LATE_FRAMES * JUDGE_FRAME;
+    let allowed = HOLD_SPANS.with(|cell| {
+        cell.borrow().as_ref().is_none_or(|spans| {
+            spans
+                .iter()
+                .any(|(from, to)| note.end_seconds >= from - EPS && release <= to + late + EPS)
+        })
+    });
+    if allowed {
+        release
+    } else {
+        note.end_seconds
     }
 }
 
@@ -3524,7 +3544,7 @@ pub fn solve_constrained_skipping(
             chart,
             config,
             true,
-            true,
+            Leave::Anywhere,
             None,
             Some(&rules),
             Some(&mut skip),
@@ -3640,7 +3660,7 @@ fn discover(
     } else {
         chart
     };
-    solve_with(chart, &last, true, true, None, None, None, true)
+    solve_with(chart, &last, true, Leave::Anywhere, None, None, None, true)
 }
 
 /// 拿掉略過部分已有的指派與交接（第一遍中途放掉的 Slide 前半段）。
@@ -3765,12 +3785,7 @@ fn solve_traced_once(
             // 使用者需要看到的是後面真正卡住的地方）。
             let mut solutions =
                 solve_relaxing_holds(chart, &wider, trace, rules).map_err(|wide| {
-                    // 備用半徑算到上限（search_limit）不算走得比較遠，仍回報原本走不下去的地方。
-                    let later =
-                        matches!(wide.code.as_str(), "no_solution" | "annotation_infeasible")
-                            && wide.time_seconds.unwrap_or(f64::NEG_INFINITY)
-                                > e.time_seconds.unwrap_or(f64::INFINITY);
-                    if later {
+                    if further(&wide, &e) {
                         let mut wide = wide;
                         wide.message = format!(
                             "（已改用備用手掌半徑 {} 重試）{}",
@@ -3793,13 +3808,19 @@ fn solve_traced_once(
     }
 }
 
+/// 放寬後的重試 `again` 是不是比 `e` 走得遠。算到上限（search_limit）不算，仍回報原本走不下去的地方。
+fn further(again: &Diagnostic, e: &Diagnostic) -> bool {
+    matches!(again.code.as_str(), "no_solution" | "annotation_infeasible")
+        && again.time_seconds.unwrap_or(f64::NEG_INFINITY) > e.time_seconds.unwrap_or(f64::INFINITY)
+}
+
 fn solve_relaxing_holds(
     chart: &Chart,
     c: &SolverConfig,
     mut trace: Option<&mut Vec<String>>,
     rules: Option<&HandRules>,
 ) -> Result<Vec<Solution>, Diagnostic> {
-    let result = solve_chain(chart, c, trace.as_deref_mut(), rules);
+    let result = solve_chain(chart, c, trace.as_deref_mut(), rules, None);
     // Hold 一律按完是偏好不是硬規則：整首都找不到方案時才允許提早放手，並註明。
     match result {
         Err(e)
@@ -3810,7 +3831,10 @@ fn solve_relaxing_holds(
                 hold_early_release: true,
                 ..c.clone()
             };
-            let mut solutions = solve_chain(chart, &relaxed, trace, rules).map_err(|_| e)?;
+            // 放寬後仍走不通時回報走得比較遠的那一處：前面的已經被提早放手解掉，真正卡住的在後面
+            // （TemotoAI 要照這個時刻拿掉附近的修正）。
+            let mut solutions = solve_chain(chart, &relaxed, trace, rules, Some(&e))
+                .map_err(|again| if further(&again, &e) { again } else { e })?;
             for solution in &mut solutions {
                 solution.warnings.push(
                     "Hold 一律按到結尾時找不到可行方案，此方案允許 Hold 在結尾不檢查的區間內提早放手。".into(),
@@ -3827,6 +3851,9 @@ fn solve_chain(
     c: &SolverConfig,
     mut trace: Option<&mut Vec<String>>,
     rules: Option<&HandRules>,
+    // Hold 一律按到結尾時走不下去的診斷：有值時 c 已經改成可以提早放手，解得出來之後要再縮到
+    // 走不下去的地方附近才放手（見 solve_nearby）。
+    held: Option<&Diagnostic>,
 ) -> Result<Vec<Solution>, Diagnostic> {
     // V3 依判定區抄近：手部路線與完成時間換成追蹤用譜面，回傳的譜面不變。
     let tracking;
@@ -3837,34 +3864,65 @@ fn solve_chain(
         chart
     };
     let retry = |e: &Diagnostic| e.code == "no_solution" || e.code == "annotation_infeasible";
+    // 放寬過的設定先確定整首解得出來，再縮到只有走不下去的地方附近放寬：整首都開放時，搜尋會為了
+    // 省力讓全曲的 Slide 都提早離手、Hold 都提早放手。縮不進去時用整首開放的結果。
     match solve_with(
         chart,
         c,
         false,
-        false,
+        Leave::Never,
         trace.as_deref_mut(),
         rules,
         None,
         false,
     ) {
         Err(e) if retry(&e) => {}
+        Ok(whole) => {
+            let Some(stuck) = held else {
+                return Ok(whole);
+            };
+            let nearby = solve_nearby(chart, c, false, Leave::Never, trace, rules, true, stuck)?;
+            return Ok(nearby.unwrap_or(whole));
+        }
         other => return other,
     }
     // V3 預設畫完：放寬時先只允許 Touch 晚接，仍然無解才允許 Slide 進最後判定區就離手。
-    let draw = c.is_v3() && !c.slide_shortcut;
-    let mut solutions = match solve_with(
+    let draw = draws_to_end(c);
+    let mut leave = if draw { Leave::Never } else { Leave::Anywhere };
+    let mut first = held.cloned();
+    let mut result = solve_with(
         chart,
         c,
         true,
-        !draw,
+        leave,
         trace.as_deref_mut(),
         rules,
         None,
         false,
-    ) {
-        Err(e) if draw && retry(&e) => solve_with(chart, c, true, true, trace, rules, None, false),
-        other => other,
-    }?;
+    );
+    if let Err(e) = &result {
+        if draw && retry(e) {
+            first.get_or_insert_with(|| e.clone());
+            leave = Leave::Anywhere;
+            result = solve_with(
+                chart,
+                c,
+                true,
+                leave,
+                trace.as_deref_mut(),
+                rules,
+                None,
+                false,
+            );
+        }
+    }
+    let mut solutions = result?;
+    if let Some(stuck) = &first {
+        let hold = held.is_some();
+        if let Some(nearby) = solve_nearby(chart, c, true, leave, trace, rules, hold, stuck)? {
+            solutions = nearby;
+        }
+    }
     for solution in &mut solutions {
         solution
             .warnings
@@ -3873,14 +3931,109 @@ fn solve_chain(
     Ok(solutions)
 }
 
+/// Slide 進最後判定區後，可不可以為了別的音符就離手（不管是否必要）。
+#[derive(Clone, Copy)]
+enum Leave<'a> {
+    Never,
+    /// 只有滑行期間碰到這些時間範圍的 Slide 可以。
+    Near(&'a [(f64, f64)]),
+    Anywhere,
+}
+
+impl Leave<'_> {
+    fn allows(self, note: &Note) -> bool {
+        match self {
+            Leave::Never => false,
+            Leave::Anywhere => true,
+            Leave::Near(spans) => {
+                let (Some(start), Some(end)) = (note.motion_start, note.motion_end) else {
+                    return false;
+                };
+                spans
+                    .iter()
+                    .any(|(from, to)| end >= from - EPS && start <= to + EPS)
+            }
+        }
+    }
+}
+
+/// V3 預設：手沿星星畫到終點，進最後判定區就離手只當整首走不下去時的退路。
+fn draws_to_end(c: &SolverConfig) -> bool {
+    c.is_v3() && !c.slide_shortcut
+}
+
+/// 走不下去的時刻往前多久內的 Slide 可以提早離手、Hold 可以提早放手；同一處再走不下去就加倍，
+/// 到上限為止。
+const NEARBY_BACK: f64 = 0.15;
+const NEARBY_BACK_MAX: f64 = 2.4;
+/// 最多重解幾次；每一次多開放一處，或把同一處放大。
+const MAX_NEARBY_ROUNDS: usize = 16;
+
+/// 照解得出來的那一階設定（relaxed、leave）重解，但只在走不下去的地方附近放寬：leave 是 V3 的
+/// 退路時只有附近的 Slide 可以提早離手，hold 時只有附近的 Hold 可以提早放手。`stuck` 是還沒放寬
+/// 時走不下去的診斷。縮不進去（次數、範圍或計算預算用完）時回傳 None。
+#[allow(clippy::too_many_arguments)]
+fn solve_nearby(
+    chart: &Chart,
+    c: &SolverConfig,
+    relaxed: bool,
+    leave: Leave,
+    mut trace: Option<&mut Vec<String>>,
+    rules: Option<&HandRules>,
+    hold: bool,
+    stuck: &Diagnostic,
+) -> Result<Option<Vec<Solution>>, Diagnostic> {
+    let mut spans: Vec<(f64, f64)> = vec![];
+    let mut at = stuck.time_seconds;
+    for _ in 0..MAX_NEARBY_ROUNDS {
+        let Some(time) = at else {
+            return Ok(None);
+        };
+        match spans.iter_mut().find(|(_, to)| (to - time).abs() < EPS) {
+            Some((from, to)) => {
+                let back = 2.0 * (*to - *from);
+                if back > NEARBY_BACK_MAX + EPS {
+                    return Ok(None);
+                }
+                *from = *to - back;
+            }
+            None => spans.push((time - NEARBY_BACK, time)),
+        }
+        let near = match leave {
+            Leave::Anywhere if draws_to_end(c) => Leave::Near(&spans),
+            other => other,
+        };
+        let previous = HOLD_SPANS.with(|cell| cell.replace(hold.then(|| spans.clone())));
+        let result = solve_with(
+            chart,
+            c,
+            relaxed,
+            near,
+            trace.as_deref_mut(),
+            rules,
+            None,
+            false,
+        );
+        HOLD_SPANS.with(|cell| cell.replace(previous));
+        match result {
+            Ok(solutions) => return Ok(Some(solutions)),
+            Err(e) if matches!(e.code.as_str(), "no_solution" | "annotation_infeasible") => {
+                at = e.time_seconds;
+            }
+            Err(e) if e.code == "search_limit" => return Ok(None),
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(None)
+}
+
 // 放寬鏈的兩個開關、兩種走不下去時的處理（擱著標記、略過音符）各自獨立，分開傳比較清楚。
 #[allow(clippy::too_many_arguments)]
 fn solve_with(
     chart: &Chart,
     c: &SolverConfig,
     relaxed: bool,
-    // 允許 Slide 進最後判定區後、為了別的音符就離手（不管是否必要）。
-    leave: bool,
+    leave: Leave,
     trace: Option<&mut Vec<String>>,
     rules: Option<&HandRules>,
     // 照標註略過模式：只違反標註的那一組不停下，擱著標記接下去。
@@ -4114,7 +4267,7 @@ fn solve_with(
         };
         // 一手同按相鄰兩鍵：標記者標成同一隻手的照標註展開；其餘只在整首最後的放寬重試裡、
         // 這一組兩手怎麼分都走不下去時，才帶著原本的 beam 重來一次，每一對都展開。
-        let last_pass = relaxed && leave && c.hold_early_release;
+        let last_pass = relaxed && !matches!(leave, Leave::Never) && c.hold_early_release;
         let mut paired = (last_pass
             && rules.is_none_or(|r| r.pair_press)
             && !adjacent_pairs(group, chart).is_empty())
@@ -4461,8 +4614,9 @@ fn solve_with(
                         onsets.get(from).is_some_and(|t| *t < end - EPS)
                     }));
                 // V3 預設畫完：不為了少畫一段而提早離手（交接、暫停接回照常），
-                // 只有整譜重試時才放寬。
-                let may_leave = leave || needed_elsewhere && (!c.is_v3() || c.slide_shortcut);
+                // 只有重試時才放寬（見 solve_chain）。
+                let may_leave = leave.allows(&chart.notes[task.note])
+                    || needed_elsewhere && (!c.is_v3() || c.slide_shortcut);
                 if task.mode == "slide"
                     && may_leave
                     && slide_judged(&state, task, chart)

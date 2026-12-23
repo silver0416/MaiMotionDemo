@@ -495,3 +495,41 @@ fn v3_slide_left_partway_is_finished_by_a_later_one_on_the_same_line() {
         "no_solution"
     );
 }
+
+/// 整首只有一處非提早離手不可時（兩手都在滑、終點前又來兩顆），只有那一處的 Slide 進最後判定區
+/// 就離手，前後的照常畫到終點；不因為一處走不下去就讓全曲的 Slide 都截短。
+#[test]
+fn v3_leaves_slides_early_only_where_it_is_stuck() {
+    let plain = "{16}2-5[8:1],1,2,1,2b,,,,7-4[8:1],8,7,8,7b,,,,";
+    let stuck = format!(
+        "{{64}}1-5[4:1]/8-4[4:1]{}2/7{}",
+        ",".repeat(30),
+        ",".repeat(34)
+    );
+    let r = run(
+        &format!("(150){plain}{stuck}{plain}{{1}},E"),
+        SolverConfig::v3(),
+    );
+    assert_eq!(r.status, "ok", "{:?}", r.diagnostics);
+    let (chart, solution) = (r.chart.unwrap(), &r.solutions[0]);
+    assert!(solution.warnings.iter().any(|w| w.contains("就離手")));
+    let mut cut = vec![];
+    for note in chart.notes.iter().filter(|n| n.path_id.is_some()) {
+        let path = chart
+            .paths
+            .iter()
+            .find(|p| Some(&p.id) == note.path_id.as_ref())
+            .unwrap();
+        let goal = path.samples.last().unwrap();
+        let reached = [&solution.left_segments, &solution.right_segments]
+            .into_iter()
+            .flat_map(|segments| traced(segments, &note.id))
+            .any(|p| (p.x - goal.x).hypot(p.y - goal.y) < 0.02);
+        if !reached {
+            cut.push(note.time_seconds);
+        }
+    }
+    // 卡住的小節從 1.6 秒開始；兩條裡至少一條要提早離手，其餘四條都畫完。
+    assert!(!cut.is_empty());
+    assert!(cut.iter().all(|t| (t - 1.6).abs() < 1e-6), "{cut:?}");
+}

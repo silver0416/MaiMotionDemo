@@ -87,8 +87,9 @@ interface CachedAnalysis {
  * touch-slap-11：整組都是 Touch 時改列舉兩手的動作（8 顆以上直接用、較少時逐顆展開走不下去才用），
  *   一次很多顆的 Touch 不再算到上限；搜尋達到上限時標出卡住的時間與音符。照標註或 TemotoAI 的修正求解時，
  *   Touch Group 連帶判定的那幾顆照指定的手記錄（AI 模型的結果也會跟著變）。
+ * nearby-relax-12：走不下去的地方才讓附近的 Slide 提早離手、附近的 Hold 提早放手，不再整首都跟著放寬。
  */
-export const SOLVER_REVISION = 'touch-slap-11';
+export const SOLVER_REVISION = 'nearby-relax-12';
 
 /**
  * 個別評分方式的修訂號，只併入該版的快取鍵，不影響其他版本已存在的快取。
