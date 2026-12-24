@@ -198,6 +198,27 @@ export function parseRelease(json: unknown): ReleaseInfo | null {
   };
 }
 
+/** 四個平台的檔案都在。剛發布時還在陸續上傳（macOS、Linux 約晚 15 分鐘），這段時間抓到的清單會少平台。 */
+export function isComplete(info: ReleaseInfo): boolean {
+  return info.assets.length === PLATFORMS.length;
+}
+
+/**
+ * 用同一版的另一份資料（建置時的快照）補上 info 缺的：大小、SHA-256、日期，以及整個平台。
+ * 不同版不補；少的平台只從 API 來的快照補，那些檔案確實上傳過（用檔名規則組的網址可能還沒有檔案）。
+ */
+export function fillFrom(info: ReleaseInfo, known: ReleaseInfo | null): ReleaseInfo {
+  if (!known || known.tag !== info.tag) return info;
+  const assets = PLATFORMS.flatMap((platform) => {
+    const asset = info.assets.find((item) => item.platform === platform);
+    const backup = known.assets.find((item) => item.platform === platform);
+    if (!asset) return backup && known.source === 'api' ? [backup] : [];
+    if (asset.name !== backup?.name) return [asset];
+    return [{ ...asset, size: asset.size ?? backup.size, sha256: asset.sha256 ?? backup.sha256 }];
+  });
+  return { ...info, assets, publishedAt: info.publishedAt ?? known.publishedAt };
+}
+
 /** 發布日期（台灣時間）→ 2026-11-13。前後端算出來一樣，不會有 hydration 差異。 */
 export function formatDate(iso: string | null): string | null {
   if (!iso) return null;

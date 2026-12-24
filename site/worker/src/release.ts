@@ -14,6 +14,7 @@
 import {
   LATEST_API_URL,
   LATEST_PAGE_URL,
+  isComplete,
   parseRelease,
   releaseFromApi,
   releaseFromTag,
@@ -24,7 +25,7 @@ import {
 const USER_AGENT = "maimotiondemo-docs-worker";
 /** API 拿到的資料新鮮多久。 */
 const FRESH_MS = 10 * 60_000;
-/** 只從轉址取到 tag（沒有大小）時，早一點再試 API。 */
+/** 只從轉址取到 tag（沒有大小），或剛發布、檔案還沒到齊時，早一點再試 API。 */
 const PARTIAL_FRESH_MS = 2 * 60_000;
 /** GitHub 失敗後，多久內不再去問（先回舊的）。 */
 const RETRY_MS = 60_000;
@@ -132,7 +133,7 @@ async function refresh(origin: string, previous: Entry | null, ctx: ExecutionCon
   const now = Date.now();
   const api = await fromApi();
   if (api) {
-    const entry: Entry = { info: api, fetchedAt: now, retryAt: now + FRESH_MS, stale: false };
+    const entry: Entry = { info: api, fetchedAt: now, retryAt: now + (isComplete(api) ? FRESH_MS : PARTIAL_FRESH_MS), stale: false };
     writeEntry(origin, entry, ctx);
     return entry;
   }
@@ -159,11 +160,12 @@ async function refresh(origin: string, previous: Entry | null, ctx: ExecutionCon
 
 function respond(entry: Entry, cache: "hit" | "miss" | "stale"): Response {
   const body: ReleaseInfo = entry.stale ? { ...entry.info, stale: true } : entry.info;
+  const maxAge = entry.stale || !isComplete(entry.info) ? BROWSER_MAX_AGE_STALE : BROWSER_MAX_AGE;
   return new Response(JSON.stringify(body), {
     headers: {
       "Content-Type": "application/json; charset=utf-8",
       "X-Content-Type-Options": "nosniff",
-      "Cache-Control": `public, max-age=${entry.stale ? BROWSER_MAX_AGE_STALE : BROWSER_MAX_AGE}`,
+      "Cache-Control": `public, max-age=${maxAge}`,
       "X-Release-Cache": entry.stale ? "stale" : cache,
       "X-Release-Source": entry.info.source,
     },

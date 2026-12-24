@@ -1,4 +1,4 @@
-import { parseRelease, type ReleaseInfo } from './core';
+import { fillFrom, parseRelease, type ReleaseInfo } from './core';
 
 /**
  * 最新版本（首頁與下載頁共用一份）。
@@ -41,15 +41,8 @@ class LatestRelease {
       const current = this.info;
       // Worker 回的是 GitHub 失敗時的舊資料、而且比建置時的快照還舊：留著快照。
       if (current && compareVersions(info.version, current.version) < 0) return;
-      // 同一版但 Worker 只拿到 tag（沒有大小、SHA-256）：用快照補上。
-      if (current && current.tag === info.tag) {
-        info.assets = info.assets.map((asset) => {
-          const known = current.assets.find((item) => item.name === asset.name);
-          return { ...asset, size: asset.size ?? known?.size, sha256: asset.sha256 ?? known?.sha256 };
-        });
-        info.publishedAt ??= current.publishedAt;
-      }
-      this.info = info;
+      // 同一版但 Worker 只拿到 tag（沒有大小、SHA-256），或手上是檔案到齊前抓的清單（少平台）：用快照補上。
+      this.info = fillFrom(info, current);
       this.live = true;
     } catch {
       // 沿用快照。
