@@ -12,7 +12,9 @@ mod update;
 mod video;
 mod wiki;
 
-use mai_motion_core::{AnalyzeRequest, AnalyzeResponse, EvaluateRequest, EvaluateResponse};
+use mai_motion_core::{
+    AnalyzeRequest, AnalyzeResponse, EvaluateRequest, EvaluateResponse, FollowRequest,
+};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -129,6 +131,14 @@ async fn chart_auto_groups(source: String, first_seconds: f64) -> Result<Vec<Vec
     })
     .await
     .map_err(|e| format!("解析工作失敗：{e}"))?
+}
+
+/// 標註時改了一顆的手：後面還沒確認的步驟哪些該跟著換。只重算機率、不求解，也不動分析的取消旗標。
+#[tauri::command]
+async fn follow_edit(request: FollowRequest) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || mai_motion_core::follow_edit(&request))
+        .await
+        .map_err(|e| format!("計算失敗：{e}"))?
 }
 
 /// 匯出的文字檔只允許 .json，避免前端誤寫其他類型的檔案。
@@ -445,6 +455,7 @@ fn main() {
             cancel_analysis,
             chart_note_keys,
             chart_auto_groups,
+            follow_edit,
             save_text_file,
             save_text_in_dir,
             app_distribution,

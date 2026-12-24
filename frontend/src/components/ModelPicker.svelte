@@ -61,7 +61,7 @@
     spoken: `${item.label}（${TEMOTO_COLOR_NAME[item.color]}）`,
   });
 
-  // 2026-11-24 起參數頁主區只有浅葱一張，基座全部在「顯示更多模型」裡。
+  // 2026-11-24 起參數頁主區只有一張 TemotoAI（2026-12-24 起是萌黄），基座全部在「顯示更多模型」裡。
   const SHOWN: readonly Option[] = MAIN_MODELS.map(modelOption);
   const MORE: readonly Option[] = [...MORE_BASES.map(baseOption), ...MORE_MODELS.map(modelOption)];
   const OPTIONS: readonly Option[] = [...SHOWN, ...MORE];

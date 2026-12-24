@@ -1,7 +1,9 @@
 //! Temoto 模型：Rust 推論必須與 PyTorch 一致，整條流程的結果動作上做得到。
 use mai_motion_core::scoring_v3::{variant_tuning, with_tuning, TuningV3, V3_VARIANTS};
+use mai_motion_core::shape::{right_probability, ShapeInput, ShapeModel};
 use mai_motion_core::temoto::{features, TemotoModel, MODEL_IDS};
 use mai_motion_core::*;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 const CHART: &str = include_str!("charts/speed_first_full.txt");
 
@@ -102,6 +104,125 @@ fn asagi_carries_v43_tuning() {
     );
 }
 
+/// moegi（萌黄，TemotoAI-3）：第一段就是浅葱，網路、權重與門檻都沒動，只多了看整首的第二段。
+#[test]
+fn moegi_keeps_asagi_as_its_first_stage() {
+    let asagi = TemotoModel::builtin("temoto-2-asagi").unwrap();
+    let moegi = TemotoModel::builtin("temoto-3-moegi").unwrap();
+    assert!(asagi.shape().is_none());
+    assert!(moegi.shape().is_some());
+    assert_eq!(moegi.note_head(), "Temoto-3");
+    assert_eq!(asagi.note_head(), "Temoto-2");
+    assert!(moegi.grouped());
+    assert_eq!(moegi.flip_at(), asagi.flip_at());
+    assert_eq!(
+        serde_json::to_value(moegi.tuning().unwrap()).unwrap(),
+        serde_json::to_value(asagi.tuning().unwrap()).unwrap()
+    );
+    let chart = parse_chart(CHART, 0.0).unwrap().chart;
+    let input = features(&chart, None);
+    assert_eq!(moegi.predict(&input), asagi.predict(&input));
+}
+
+/// 萌黄第二段的輸入，和 `solve_with_outlook` 裡做的一樣：浅葱各成員的把握，加上浅葱重新求解後的手。
+fn second_stage() -> (Chart, ShapeInput, &'static ShapeModel) {
+    let asagi = TemotoModel::builtin("temoto-2-asagi").unwrap();
+    let solve = |ml: Option<&str>| {
+        let mut request = request(ml);
+        request.solver_config.stair_flow = true;
+        analyze_chart(request)
+    };
+    let chart = parse_chart(CHART, 0.0).unwrap().chart;
+    let (order, members) = with_tuning(asagi.tuning().unwrap(), || {
+        let input = features(&chart, solve(None).solutions.first());
+        let members = asagi.predict_members(&input);
+        (input.order, members)
+    });
+    let corrected = solve(Some("temoto-2-asagi"));
+    let json = serde_json::to_value(&corrected).unwrap();
+    assert!(json.get("handOutlook").is_none(), "只有萌黄附上換手的依據");
+    let picture = ShapeInput::new(&chart, &corrected.solutions[0], &order, &members);
+    let shape = TemotoModel::builtin("temoto-3-moegi")
+        .unwrap()
+        .shape()
+        .unwrap();
+    (chart, picture, shape)
+}
+
+/// 參考機率由 J:\MaiMotionML\shape\parity_moegi.py --ref 以同一組 f16 權重算出；步驟的順序、
+/// 每一步原本用哪隻手也一起比對。取消旗標立起來時不給結果。
+#[test]
+fn second_stage_matches_pytorch() {
+    let reference: serde_json::Value =
+        serde_json::from_str(include_str!("charts/temoto_moegi_speed_first_ref.json")).unwrap();
+    let (chart, picture, shape) = second_stage();
+    let keys: Vec<String> = picture
+        .steps
+        .iter()
+        .map(|s| {
+            let mark = if s.track { "~" } else { "" };
+            format!("{}{mark}", chart.notes[s.note].key)
+        })
+        .collect();
+    let hands: Vec<i8> = picture.steps.iter().map(|s| s.hand).collect();
+    assert_eq!(serde_json::json!(keys), reference["keys"], "步驟的順序不同");
+    assert_eq!(serde_json::json!(hands), reference["hand"], "原本的手不同");
+    let right = right_probability(&shape.scores(&picture, None).unwrap());
+    let want = reference["p"].as_array().unwrap();
+    assert_eq!(right.len(), want.len());
+    for (i, (p, want)) in right.iter().zip(want).enumerate() {
+        let want = want.as_f64().unwrap();
+        assert!((p - want).abs() < 1e-4, "{}：{p} ≠ {want}", keys[i]);
+    }
+    let stop = AtomicBool::new(true);
+    assert!(shape.scores(&picture, Some(&stop)).is_none());
+}
+
+/// 萌黄的結果附上每一步換手的依據，標注頁改了一顆就能算出後面哪些要跟著換；其他模型不附。
+#[test]
+fn moegi_result_carries_what_following_edits_needs() {
+    let mut moegi = request(Some("temoto-3-moegi"));
+    moegi.solver_config.stair_flow = true;
+    let response = analyze_chart(moegi);
+    let json = serde_json::to_value(&response).unwrap();
+    let outlook = response.hand_outlook.unwrap();
+    assert_eq!(json["handOutlook"]["flipAt"], 0.6);
+    // 每一步目前的手：接觸與滑行都有，一步不缺
+    let assignments = &response.solutions[0].assignments;
+    let hands: Vec<Option<Hand>> = outlook
+        .steps
+        .iter()
+        .map(|step| {
+            let (id, part) = step.split_once(':').unwrap();
+            let mine =
+                |a: &&Assignment| a.note_id == id && (a.part == "slide") == (part == "track");
+            assignments.iter().find(mine).map(|a| a.hand)
+        })
+        .collect();
+    assert!(hands.iter().all(Option::is_some));
+
+    // 一步一步換成另一隻手，前面的都當成確認過：跟著換的只會是還沒確認的，結果固定
+    let other = |hand: Option<Hand>| hand.map(|h| if h == Hand::L { Hand::R } else { Hand::L });
+    let mut followed = 0;
+    for i in 0..60 {
+        let mut request = FollowRequest {
+            outlook: outlook.clone(),
+            before: vec![None; hands.len()],
+            after: vec![None; hands.len()],
+            drafts: hands.clone(),
+        };
+        request.before[..=i].copy_from_slice(&hands[..=i]);
+        request.after[..=i].copy_from_slice(&hands[..=i]);
+        request.after[i] = other(hands[i]);
+        request.drafts[..=i].fill(None);
+        let steps = follow_edit(&request).unwrap();
+        assert_eq!(steps, follow_edit(&request).unwrap());
+        assert!(steps.iter().all(|s| outlook.steps[i + 1..].contains(s)));
+        followed += steps.len();
+    }
+    assert!(followed > 0);
+}
+
 /// 提醒文字裡的基座名稱照模型附帶的權重，不是一律寫 V3。
 #[test]
 fn base_label_follows_model_tuning() {
@@ -116,6 +237,7 @@ fn base_label_follows_model_tuning() {
         ("temoto-2-yamabuki", "V4.1"),
         ("temoto-2-entan", "V4.1"),
         ("temoto-2-asagi", "V4.3"),
+        ("temoto-3-moegi", "V4.3"),
     ] {
         assert_eq!(
             TemotoModel::builtin(id).unwrap().base_label(),
@@ -211,30 +333,44 @@ fn inference_matches_pytorch() {
     }
 }
 
+/// 每個模型各解一整首；一個一個來要將近兩分鐘，所以同時解幾個。
 #[test]
 fn ml_model_corrects_and_stays_feasible() {
-    for id in MODEL_IDS {
-        let response = analyze_chart(request(Some(id)));
-        assert_eq!(response.status, "ok", "{id}: {:?}", response.diagnostics);
-        let top = &response.solutions[0];
-        // 提醒開頭照系列：TemotoAI-2 寫 Temoto-2，其餘 Temoto-1（前端認這個開頭）
-        let head = if id.starts_with("temoto-2-") {
-            "Temoto-2"
-        } else {
-            "Temoto-1"
-        };
-        assert!(
-            top.warnings[0].starts_with(head),
-            "{id}: {}",
-            top.warnings[0]
-        );
-        assert!(
-            top.warnings[0].contains("修改了"),
-            "{id}: {}",
-            top.warnings[0]
-        );
-        assert_eq!(top.config_snapshot.ml_model.as_deref(), Some(id));
-    }
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                while let Some(id) = MODEL_IDS.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    corrects_and_stays_feasible(id);
+                }
+            });
+        }
+    });
+}
+
+fn corrects_and_stays_feasible(id: &str) {
+    let response = analyze_chart(request(Some(id)));
+    assert_eq!(response.status, "ok", "{id}: {:?}", response.diagnostics);
+    let top = &response.solutions[0];
+    // 提醒開頭照系列：TemotoAI-3 寫 Temoto-3、TemotoAI-2 寫 Temoto-2，其餘 Temoto-1（前端認這個開頭）
+    let head = if id.starts_with("temoto-3-") {
+        "Temoto-3"
+    } else if id.starts_with("temoto-2-") {
+        "Temoto-2"
+    } else {
+        "Temoto-1"
+    };
+    assert!(
+        top.warnings[0].starts_with(head),
+        "{id}: {}",
+        top.warnings[0]
+    );
+    assert!(
+        top.warnings[0].contains("修改了"),
+        "{id}: {}",
+        top.warnings[0]
+    );
+    assert_eq!(top.config_snapshot.ml_model.as_deref(), Some(id));
 }
 
 #[test]

@@ -36,19 +36,24 @@
     return TEMOTO_MODELS.find((model) => model.id === id) ?? null;
   });
   /**
-   * 核心把 Temoto 的結果寫在「Temoto-1」或「Temoto-2」開頭的提醒：「Temoto-2：修改了 N 個手順…」，
+   * 核心把 Temoto 的結果寫在「Temoto-1」「Temoto-2」或「Temoto-3」開頭的提醒：「Temoto-2：修改了 N 個手順…」，
    * 或整份退回基座時的「Temoto-2 的修正在這份譜面走不下去…」（基座名稱由核心依模型寫入）。拉出來放在方案頁上方。
    */
-  /** 核心提醒文字的開頭（Rust 的 TemotoModel::note_head 寫死），與介面顯示名稱 TemotoAI-1／TemotoAI-2 無關。 */
+  /** 核心提醒文字的開頭（Rust 的 TemotoModel::note_head 寫死），與介面顯示名稱 TemotoAI-1／TemotoAI-2／TemotoAI-3 無關。 */
   const TEMOTO_PREFIX = /^Temoto-\d+/;
   const isTemotoWarning = (warning: string) => TEMOTO_PREFIX.test(warning);
   /** 畫面上不提模型的訓練來源（使用者要求）；舊快取的文字開頭可能還有「依玩家影片學到的打法」。 */
   const temotoNote = $derived.by(() => {
-    const warning = solution?.warnings.find(isTemotoWarning);
-    if (!warning) return null;
-    // 標題已經是模型名稱，內文開頭的「Temoto-2：」或「Temoto-2 的」不再重複。
-    const text = warning.replace(TEMOTO_PREFIX, '').replace(/^(?:：|\s*的)/, '');
-    return text.replace(/^依玩家(?:手元)?影片學(?:到|來)的打法/, '').trim();
+    // TemotoAI-3 看完整首後想再改、但動作上做不到時會多一句，接在後面一起顯示。
+    const notes = solution?.warnings.filter(isTemotoWarning) ?? [];
+    if (notes.length === 0) return null;
+    return notes
+      .map((warning) => {
+        // 標題已經是模型名稱，內文開頭的「Temoto-2：」或「Temoto-2 的」不再重複。
+        const text = warning.replace(TEMOTO_PREFIX, '').replace(/^(?:：|\s*的)/, '');
+        return text.replace(/^依玩家(?:手元)?影片學(?:到|來)的打法/, '').trim();
+      })
+      .join('');
   });
   /** 部分解的總結提醒（「模型有 N 處走不下去…」）已由下方的略過清單說明，不在核心提醒重複。 */
   const isPartialWarning = (warning: string) => /^模型有 \d+ 處走不下去/.test(warning);
@@ -723,6 +728,12 @@
     height: 80px;
     border-radius: 50%;
     background: var(--model-fill);
+  }
+
+  .temoto-note--moegi,
+  .model-tag--moegi {
+    --model: var(--c-moegi);
+    --model-fill: var(--c-moegi-deep);
   }
 
   .temoto-note--yamabuki,

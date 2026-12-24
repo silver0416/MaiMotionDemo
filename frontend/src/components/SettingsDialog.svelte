@@ -384,7 +384,7 @@
 
   /** 目前參數頁選的 TemotoAI；null 是只用基座。畫面上只顯示系列名稱與顏色，複製的版本資訊才帶模型 id。 */
   const temoto = $derived(TEMOTO_MODELS.find((model) => model.id === session.config.mlModel) ?? null);
-  /** 基座名稱：TemotoAI 用模型附帶的基座（主卡浅葱 2026-11-23 起是 V4.3，更多模型裡的 TemotoAI-2 山吹、鉛丹是 V4.1），沒選模型時是參數頁選的基座。 */
+  /** 基座名稱：TemotoAI 用模型附帶的基座（主卡萌黄與更多模型裡的浅葱是 V4.3，山吹、鉛丹是 V4.1），沒選模型時是參數頁選的基座。 */
   const baseName = $derived(v3Label(temoto ? temoto.base : session.config.v3Variant));
 
   function versionText(): string {
@@ -1579,7 +1579,7 @@
     padding: var(--space-2) 0;
   }
 
-  /* 目前的模型：TemotoAI 以模型原色的圓點區分各個模型，只寫系列名稱（TemotoAI-1／TemotoAI-2），不顯示模型名稱。 */
+  /* 目前的模型：TemotoAI 以模型原色的圓點區分各個模型，只寫系列名稱（TemotoAI-1／TemotoAI-2／TemotoAI-3），不顯示模型名稱。 */
   .scoring-model {
     display: inline-flex;
     align-items: center;
@@ -1608,6 +1608,11 @@
   /* 浅葱色同理：原值在淺色配色只有 2.9:1，淺色配色的 --c-asagi 是加深的 #007884。 */
   .scoring-model--asagi {
     --dot: var(--c-asagi);
+  }
+
+  /* 萌黄色同理：原值在淺色配色只有 1.7:1，淺色配色的 --c-moegi 是加深的 #5b750c。 */
+  .scoring-model--moegi {
+    --dot: var(--c-moegi);
   }
 
   .scoring-model--konruri {

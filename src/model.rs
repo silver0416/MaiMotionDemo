@@ -235,7 +235,7 @@ pub struct SolverConfig {
     /// 鍵位歸屬與進入另一半的成本，權重 1、每步 0.10 秒內，見 `scoring_v3::TuningV3::stair_flow`）。
     /// 預設 false；App 的參數頁預設打開（2026-11-07 使用者決定）。
     pub stair_flow: bool,
-    /// V3 限定：以 Temoto 模型修正手順（TemotoAI-1 學玩家手元影片的打法，TemotoAI-2 學手標譜面）；None 為純 V3。
+    /// V3 限定：以 Temoto 模型修正手順（TemotoAI-1 學玩家手元影片的打法，TemotoAI-2 學手標譜面，TemotoAI-3 再看整首的形狀前後一起選）；None 為純 V3。
     pub ml_model: Option<String>,
     /// V3 限定：改用調過權重的 V3（`v3.1`、`v3.2`、`v4`、`v4.1`、`v4.3`，見 `scoring_v3::V3_VARIANTS`）；None 為原始 V3。
     /// Temoto 模型自帶基座權重，兩者不能同時指定。
@@ -676,6 +676,9 @@ pub struct AnalyzeResponse {
     pub diagnostics: Vec<Diagnostic>,
     pub chart: Option<Chart>,
     pub solutions: Vec<Solution>,
+    /// 每一步換手的依據，標注頁的「動態預填」用；只有 TemotoAI-3 有，其他模型不輸出這個欄位。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hand_outlook: Option<crate::shape::HandOutlook>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

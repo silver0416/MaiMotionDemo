@@ -6,6 +6,9 @@ mod parser;
 mod posture;
 pub mod scoring;
 pub mod scoring_v3;
+/// TemotoAI-3 的第二段；公開給比對用的例子與測試。
+#[doc(hidden)]
+pub mod shape;
 mod solver;
 pub mod temoto;
 
@@ -22,6 +25,8 @@ pub use parser::{parse_chart, ParseOutput};
 pub use posture::{
     arm_pose, compute_posture, compute_posture_with, ArmPose, PostureParams, POSTURE_STEP_SECONDS,
 };
+/// 標注的「動態預填」：改了手之後，後面還沒確認的步驟哪些要跟著換。
+pub use shape::{follow_edit, FollowRequest, HandOutlook};
 /// Debug-only V3 replay of the Top-1 candidate's ownership, roles and lookahead.
 pub use solver::trace_v3;
 /// 可中斷的分析：旗標設為 true 後，進行中的求解盡快結束。
@@ -60,6 +65,7 @@ fn analyze(request: AnalyzeRequest, partial: bool) -> AnalyzeResponse {
         diagnostics: vec![],
         chart: None,
         solutions: vec![],
+        hand_outlook: None,
     };
     if let Err(message) = request.solver_config.validate() {
         response
@@ -86,10 +92,14 @@ fn analyze(request: AnalyzeRequest, partial: bool) -> AnalyzeResponse {
                 .as_deref()
                 .and_then(temoto::TemotoModel::builtin)
             {
-                Some(model) if partial => {
-                    temoto::solve_partial(&chart, &request.solver_config, model)
+                Some(model) => {
+                    temoto::solve_with_outlook(&chart, &request.solver_config, model, partial).map(
+                        |(solutions, outlook)| {
+                            response.hand_outlook = outlook;
+                            solutions
+                        },
+                    )
                 }
-                Some(model) => temoto::solve(&chart, &request.solver_config, model),
                 None => {
                     scoring_v3::with_variant(request.solver_config.v3_variant.as_deref(), || {
                         if partial {

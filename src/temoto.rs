@@ -1,4 +1,5 @@
 //! Temoto：左右手修正模型（雙向 GRU）。TemotoAI-1 從玩家手元影片學來，TemotoAI-2（山吹）只用手標譜面訓練。
+//! TemotoAI-3（萌黄）是 TemotoAI-2 浅葱照原樣跑完之後，再把整首譜攤開來看一次、前後一起選手（`shape.rs`）。
 //!
 //! 流程：V3 先求解 → 依譜面與 V3 的手算出每顆音符的特徵 → 模型估每顆用右手的機率
 //! → 以模型的手當限制重新求解（照標註求解的同一套機制），保證動作做得到。
@@ -12,6 +13,7 @@
 //! J:\MaiMotionML\g1）完全一致；`tests/temoto.rs` 用 PyTorch 算好的參考機率比對。
 use crate::model::*;
 use crate::scoring_v3::TuningV3;
+use crate::shape::{HandOutlook, ShapeInput, ShapeModel};
 use crate::solver::{self, HandRules};
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -55,7 +57,10 @@ const HANDPOS_EPS: f64 = 0.002;
 /// （每批五成視窗），輸入用第 3 版特徵（多「兩手現在在哪裡」17 欄）
 /// （2026-11-22 使用者定名並放進 App，當時配 V4.1，研究 run n51_aug_hp）。2026-11-23 使用者決定換成
 /// 照 V4.3 的手重訓的版本（同樣的配方，研究 run n51_aug_hp_v43），模型檔附 V4.3 的權重。
-pub const MODEL_IDS: [&str; 10] = [
+/// moegi（萌黄）是 TemotoAI-3：浅葱原封不動跑完，再由看形狀的四個網路把整首一起選過一次
+/// （2026-12-24 使用者定名；研究代號 α-1 的精簡版，只看浅葱、不看另外兩個底層模型）。
+/// 模型檔只有第二段，第一段共用浅葱的檔案。
+pub const MODEL_IDS: [&str; 11] = [
     "temoto-1-tokiwa",
     "temoto-1-akane",
     "temoto-1-ruri",
@@ -66,6 +71,7 @@ pub const MODEL_IDS: [&str; 10] = [
     "temoto-2-yamabuki",
     "temoto-2-entan",
     "temoto-2-asagi",
+    "temoto-3-moegi",
 ];
 
 /// 分組特徵的格式版本（分組架構的模型檔另外記錄）。
@@ -143,6 +149,8 @@ pub struct TemotoModel {
     mu: Vec<f32>,
     sd: Vec<f32>,
     nets: Vec<Net>,
+    /// 第二段：看整首的形狀、前後一起選（TemotoAI-3 才有）。
+    shape: Option<ShapeModel>,
 }
 
 fn dot(a: &[f32], b: &[f32]) -> f32 {
@@ -158,6 +166,22 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
         t += a[i] * b[i];
     }
     t
+}
+
+/// 好幾次推論的機率平均（照順序加，再除以次數）。
+fn average(runs: &[Vec<[f32; 2]>]) -> Vec<[f32; 2]> {
+    let n = runs.first().map_or(0, Vec::len);
+    let per = runs.len() as f32;
+    (0..n)
+        .map(|j| {
+            let mut sum = [0f32; 2];
+            for o in runs {
+                sum[0] += o[j][0];
+                sum[1] += o[j][1];
+            }
+            [sum[0] / per, sum[1] / per]
+        })
+        .collect()
 }
 
 fn sigmoid(x: f32) -> f32 {
@@ -215,16 +239,37 @@ fn f16_to_f32(h: u16) -> f32 {
     f32::from_bits(bits)
 }
 
+/// 拆開 `.temoto`：b"TEMOTO1\n"、u32 標頭長度、JSON 標頭、f16 權重。
+fn open_file(bytes: &[u8]) -> Result<(serde_json::Value, Vec<f32>), String> {
+    let magic = b"TEMOTO1\n";
+    if bytes.len() < 12 || &bytes[..8] != magic {
+        return Err("不是 Temoto 模型檔".into());
+    }
+    let len = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+    let header = serde_json::from_slice(&bytes[12..12 + len])
+        .map_err(|e| format!("模型標頭無法解析：{e}"))?;
+    let weights = bytes[12 + len..]
+        .chunks_exact(2)
+        .map(|c| f16_to_f32(u16::from_le_bytes([c[0], c[1]])))
+        .collect();
+    Ok((header, weights))
+}
+
+/// 浅葱的模型檔：TemotoAI-2 浅葱本身，也是 TemotoAI-3 萌黄的第一段。
+/// 兩處都會用到，寫成 const 執行檔裡會各放一份（多 5 MB），所以用 static。
+static ASAGI_FILE: &[u8] = include_bytes!("../models/temoto-2-asagi.temoto");
+
 impl TemotoModel {
-    /// 讀 `.temoto`：b"TEMOTO1\n"、u32 標頭長度、JSON 標頭、f16 權重。
+    /// 讀 `.temoto`（格式見 `open_file`）。標頭 `arch` 為 `shape` 的檔案只有第二段，
+    /// 第一段用標頭 `base` 指名的內建模型（目前只有浅葱）。
     pub fn load(bytes: &[u8]) -> Result<Self, String> {
-        let magic = b"TEMOTO1\n";
-        if bytes.len() < 12 || &bytes[..8] != magic {
-            return Err("不是 Temoto 模型檔".into());
+        let (header, weights) = open_file(bytes)?;
+        if header["arch"].as_str() == Some("shape") {
+            return match header["base"].as_str() {
+                Some("temoto-2-asagi") => Self::load(ASAGI_FILE)?.with_shape(bytes),
+                other => Err(format!("不認得第一段模型：{other:?}")),
+            };
         }
-        let len = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
-        let header: serde_json::Value = serde_json::from_slice(&bytes[12..12 + len])
-            .map_err(|e| format!("模型標頭無法解析：{e}"))?;
         let (occ, handpos) = match header["featureVersion"].as_u64() {
             Some(1) => (false, false),
             Some(2) => (true, false),
@@ -236,11 +281,6 @@ impl TemotoModel {
                 ))
             }
         };
-        let data = &bytes[12 + len..];
-        let weights: Vec<f32> = data
-            .chunks_exact(2)
-            .map(|c| f16_to_f32(u16::from_le_bytes([c[0], c[1]])))
-            .collect();
         let floats = |v: &serde_json::Value| -> Vec<f32> {
             v.as_array()
                 .map(|a| a.iter().map(|x| x.as_f64().unwrap_or(0.0) as f32).collect())
@@ -366,6 +406,20 @@ impl TemotoModel {
             mu,
             sd,
             nets,
+            shape: None,
+        })
+    }
+
+    /// 接上第二段（標頭 `arch` 為 `shape` 的模型檔）；名稱改用第二段的。
+    pub fn with_shape(self, bytes: &[u8]) -> Result<Self, String> {
+        let (header, weights) = open_file(bytes)?;
+        if header["arch"].as_str() != Some("shape") {
+            return Err("不是看形狀的模型檔".into());
+        }
+        Ok(Self {
+            name: header["name"].as_str().unwrap_or("temoto").into(),
+            shape: Some(ShapeModel::load(&header, &weights)?),
+            ..self
         })
     }
 
@@ -377,7 +431,7 @@ impl TemotoModel {
     ///
     /// konruri、shoubu 和 rurikon、ayame 共用模型檔，只把附帶的權重換成 V4.1（不另存一份網路）。
     /// yamabuki、entan（TemotoAI-2）的模型檔本身就附 V4.1 權重，asagi 附 V4.3 權重，門檻 0.5（研究評測時也沒寫 flipAt）。
-    /// asagi 的模型檔是第 3 版特徵。
+    /// asagi 的模型檔是第 3 版特徵。moegi（TemotoAI-3）的模型檔只有第二段，第一段是 asagi 的檔案。
     pub fn builtin(id: &str) -> Option<&'static TemotoModel> {
         const RURIKON_FILE: &[u8] = include_bytes!("../models/temoto-1-rurikon.temoto");
         const AYAME_FILE: &[u8] = include_bytes!("../models/temoto-1-ayame.temoto");
@@ -391,6 +445,7 @@ impl TemotoModel {
         static YAMABUKI: OnceLock<TemotoModel> = OnceLock::new();
         static ENTAN: OnceLock<TemotoModel> = OnceLock::new();
         static ASAGI: OnceLock<TemotoModel> = OnceLock::new();
+        static MOEGI: OnceLock<TemotoModel> = OnceLock::new();
         match id {
             "temoto-1-tokiwa" => Some(TOKIWA.get_or_init(|| {
                 Self {
@@ -430,9 +485,12 @@ impl TemotoModel {
                 Self::load(include_bytes!("../models/temoto-2-entan.temoto"))
                     .expect("內建模型 entan")
             })),
-            "temoto-2-asagi" => Some(ASAGI.get_or_init(|| {
-                Self::load(include_bytes!("../models/temoto-2-asagi.temoto"))
-                    .expect("內建模型 asagi")
+            "temoto-2-asagi" => {
+                Some(ASAGI.get_or_init(|| Self::load(ASAGI_FILE).expect("內建模型 asagi")))
+            }
+            "temoto-3-moegi" => Some(MOEGI.get_or_init(|| {
+                Self::load(include_bytes!("../models/temoto-3-moegi.temoto"))
+                    .expect("內建模型 moegi")
             })),
             _ => None,
         }
@@ -471,10 +529,18 @@ impl TemotoModel {
         self.flip_at
     }
 
-    /// 提醒文字的開頭：TemotoAI-2（id 以 temoto-2- 開頭）寫 Temoto-2，其餘（含研究用的模型檔）寫 Temoto-1。
-    /// 前端認這個開頭把提醒拉到方案頁上方，標題另用介面名稱 TemotoAI-1／TemotoAI-2。
+    /// 第二段（TemotoAI-3 才有）。
+    pub fn shape(&self) -> Option<&ShapeModel> {
+        self.shape.as_ref()
+    }
+
+    /// 提醒文字的開頭：有第二段的（TemotoAI-3）寫 Temoto-3，TemotoAI-2（id 以 temoto-2- 開頭）寫 Temoto-2，
+    /// 其餘（含研究用的模型檔）寫 Temoto-1。
+    /// 前端認這個開頭把提醒拉到方案頁上方，標題另用介面名稱 TemotoAI-1／TemotoAI-2／TemotoAI-3。
     pub fn note_head(&self) -> &'static str {
-        if self.name.starts_with("temoto-2-") {
+        if self.shape.is_some() {
+            "Temoto-3"
+        } else if self.name.starts_with("temoto-2-") {
             "Temoto-2"
         } else {
             "Temoto-1"
@@ -482,8 +548,18 @@ impl TemotoModel {
     }
 
     /// 每顆音符（依 `features` 的排序）用右手的機率：[接觸, 滑行]。各 seed × 左右鏡像平均。
-    /// 分組架構照訓練時切成重疊一半的視窗，每顆取離視窗中心最近的那一段。
     pub fn predict(&self, input: &Features) -> Vec<[f32; 2]> {
+        average(&self.runs(input))
+    }
+
+    /// 同 [`predict`](Self::predict)，但每個 seed 分開（只平均左右鏡像），給第二段看各成員一不一致。
+    pub fn predict_members(&self, input: &Features) -> Vec<Vec<[f32; 2]>> {
+        self.runs(input).chunks_exact(2).map(average).collect()
+    }
+
+    /// 每個 seed 的正、鏡像各一次：[seed 0 正, seed 0 鏡像, seed 1 正, …]，鏡像的已換回原本的左右。
+    /// 分組架構照訓練時切成重疊一半的視窗，每顆取離視窗中心最近的那一段。
+    fn runs(&self, input: &Features) -> Vec<Vec<[f32; 2]>> {
         let n = input.x.len();
         if n == 0 {
             return vec![];
@@ -527,7 +603,7 @@ impl TemotoModel {
             handles.into_iter().map(|h| h.join().unwrap()).collect()
         });
         let per = 2 * self.nets.len();
-        let mut out = vec![[0f32; 2]; n];
+        let mut out = vec![vec![[0f32; 2]; n]; per];
         let mut nearest = vec![f64::INFINITY; n];
         for (s, &(a, b)) in spans.iter().enumerate() {
             let center = (a + b) as f64 / 2.0;
@@ -535,12 +611,9 @@ impl TemotoModel {
                 let d = (j as f64 - center).abs();
                 if d < nearest[j] {
                     nearest[j] = d;
-                    let mut sum = [0f32; 2];
-                    for o in &outputs[s * per..(s + 1) * per] {
-                        sum[0] += o[j - a][0];
-                        sum[1] += o[j - a][1];
+                    for (out, o) in out.iter_mut().zip(&outputs[s * per..(s + 1) * per]) {
+                        out[j] = o[j - a];
                     }
-                    out[j] = [sum[0] / per as f32, sum[1] / per as f32];
                 }
             }
         }
@@ -1397,6 +1470,7 @@ pub fn features(chart: &Chart, solution: Option<&Solution>) -> Features {
 }
 
 /// 一條模型給的手部限制。
+#[derive(Clone)]
 struct Constraint {
     note_id: String,
     time: f64,
@@ -1519,12 +1593,15 @@ const MAX_RELAX_PURE: usize = 96;
 /// Temoto 求解：V3（或模型附帶的權重）→ 模型修正 → 照修正後的手重新求解。
 /// 照修正走不下去時，在卡住的時刻附近逐步拿掉限制（先拿掉修正的，再拿掉全部）再試；
 /// 仍不行就回傳基座的結果並加註。提醒文字裡的基座名稱照模型附帶的權重（`base_label`）。
+///
+/// 有第二段的模型（TemotoAI-3）接著看整首的形狀，把要換的手改進第一段走得通的那份限制，再重新求解
+/// 一次；走不下去就用第一段的結果。第一段整份走不下去時，第二段從基座的手開始改。
 pub fn solve(
     chart: &Chart,
     c: &SolverConfig,
     model: &TemotoModel,
 ) -> Result<Vec<Solution>, Diagnostic> {
-    solve_inner(chart, c, model, false)
+    solve_with_outlook(chart, c, model, false).map(|(solutions, _)| solutions)
 }
 
 /// 同 [`solve`]，但基座本身走不下去時用部分解（solver::solve_partial）：基座略過的音符，
@@ -1534,136 +1611,248 @@ pub fn solve_partial(
     c: &SolverConfig,
     model: &TemotoModel,
 ) -> Result<Vec<Solution>, Diagnostic> {
-    solve_inner(chart, c, model, true)
+    solve_with_outlook(chart, c, model, true).map(|(solutions, _)| solutions)
 }
 
-fn solve_inner(
+/// 同 [`solve`]（`partial` 時同 [`solve_partial`]），有第二段的模型另外回傳每一步的分數，
+/// 給標注頁的「動態預填」用。
+pub fn solve_with_outlook(
     chart: &Chart,
     c: &SolverConfig,
     model: &TemotoModel,
     partial: bool,
-) -> Result<Vec<Solution>, Diagnostic> {
+) -> Result<(Vec<Solution>, Option<HandOutlook>), Diagnostic> {
     let base_name = model.base_label();
     let head = model.note_head();
-    let run = || -> Result<Vec<Solution>, Diagnostic> {
-        let base = if partial {
+    let run = || -> Result<(Vec<Solution>, Option<HandOutlook>), Diagnostic> {
+        let mut base = if partial {
             solver::solve_partial(chart, c)?
         } else {
             solver::solve(chart, c)?
         };
         let Some(top) = base.first() else {
-            return Ok(base);
+            return Ok((base, None));
         };
         let skip = top.skipped.clone();
         let input = features(chart, Some(top));
-        let probs = model.predict(&input);
-        let mut constraints = vec![];
-        for (i, &ni) in input.order.iter().enumerate() {
-            let note = &chart.notes[ni];
-            let mut push = |track: bool, p: f32, v3: i8| {
-                let h = chosen_hand(p, v3, model.flip_at);
-                constraints.push(Constraint {
-                    note_id: note.id.clone(),
-                    time: note.time_seconds,
-                    track,
-                    hand: h,
-                    flipped: (h == Hand::R) != (v3 == 1),
-                    active: true,
-                });
+        let runs = model.runs(&input);
+        let constraints = model_constraints(chart, model, top, &input, &average(&runs));
+        let mut solved = resolve(chart, c, model, constraints.clone(), &skip);
+        let mut undone = None;
+        let mut outlook = None;
+        if let Some(shape) = &model.shape {
+            // 第一段已經確定做不到的不再試一遍：每一處都要把放寬的退路全部走過，很花時間
+            let (before, constraints) = match &solved {
+                Some(first) => (&first.solutions[0], first.constraints.clone()),
+                None => (top, back_to_base(constraints)),
             };
-            if input.v3_hand[i] >= 0 {
-                push(false, probs[i][0], input.v3_hand[i]);
-            }
-            // WiFi（兩手 2+1）與 V3 中途換手的 Slide 不限制滑行手
-            let wifi = note
-                .path_id
-                .as_deref()
-                .and_then(|id| chart.paths.iter().find(|p| p.id == id))
-                .is_some_and(|p| p.branches.len() == 2);
-            let handover = top
-                .assignments
-                .iter()
-                .filter(|a| a.note_id == note.id && a.part == "slide")
-                .count()
-                > 1;
-            if input.v3_track[i] >= 0 && !wifi && !handover {
-                push(true, probs[i][1], input.v3_track[i]);
+            let members: Vec<_> = runs.chunks_exact(2).map(average).collect();
+            let picture = ShapeInput::new(chart, before, &input.order, &members);
+            let cancel = solver::current_cancel();
+            let Some(scores) = shape.scores(&picture, cancel.as_deref()) else {
+                return Err(Diagnostic::plain("cancelled", "分析已取消".into()));
+            };
+            outlook = Some(shape.outlook(chart, &picture, &scores));
+            let changes = shape.changes(&picture, &scores);
+            if !changes.is_empty() {
+                let constraints = switch_hands(chart, constraints, &picture, &changes);
+                match resolve(chart, c, model, constraints, &skip) {
+                    Some(again) => solved = Some(again),
+                    None => undone = Some(changes.len()),
+                }
             }
         }
-        if model.grouped() {
-            apply_whole_groups(chart, &input, &probs, &mut constraints);
-        }
-        let mut last_fail: Option<f64> = None;
-        let mut strikes = 0;
-        let max_relax = if model.uses_base {
-            MAX_RELAX
-        } else {
-            MAX_RELAX_PURE
+        let Some(Resolved {
+            mut solutions,
+            constraints,
+        }) = solved
+        else {
+            for s in &mut base {
+                s.warnings.insert(
+                    0,
+                    format!("{head} 的修正在這份譜面走不下去，改用 {base_name} 的結果。"),
+                );
+            }
+            return Ok((base, outlook));
         };
-        for _ in 0..=max_relax {
-            let mut rules = build_rules(&constraints);
-            rules.skip = skip.clone();
-            match solver::solve_constrained(chart, c, &rules) {
-                Ok(mut solutions) => {
-                    let applied = constraints.iter().filter(|k| k.active && k.flipped).count();
-                    let dropped = constraints
-                        .iter()
-                        .filter(|k| !k.active && k.flipped)
-                        .count();
-                    let note = match (applied, dropped) {
-                        (0, 0) => format!("{head}：檢查過，沒有需要修改的手順。"),
-                        (a, 0) => format!("{head}：修改了 {a} 個手順。"),
-                        (a, d) => format!(
-                            "{head}：修改了 {a} 個手順；另有 {d} 個修改動作上做不到，沿用 {base_name}。"
-                        ),
-                    };
-                    for s in &mut solutions {
-                        s.warnings.insert(0, note.clone());
-                        s.warnings.extend(solver::partial_warning(&skip));
-                    }
-                    return Ok(solutions);
-                }
-                Err(e) if e.code == "annotation_infeasible" && e.time_seconds.is_some() => {
-                    let t = e.time_seconds.unwrap();
-                    strikes = if last_fail.is_some_and(|l| (l - t).abs() < 1e-6) {
-                        strikes + 1
-                    } else {
-                        0
-                    };
-                    last_fail = Some(t);
-                    // 第一次只拿掉卡住處前 0.5 秒內的修正；同一處再卡住就擴大範圍、連沿用 V3 的限制也拿掉
-                    let back = 0.5 * (1 + strikes) as f64;
-                    let all = strikes > 0;
-                    let mut removed = 0;
-                    for k in constraints
-                        .iter_mut()
-                        .filter(|k| k.active && k.time >= t - back && k.time <= t + 0.05)
-                    {
-                        if all || k.flipped {
-                            k.active = false;
-                            removed += 1;
-                        }
-                    }
-                    if removed == 0 && strikes > 3 {
-                        break;
-                    }
-                }
-                Err(_) => break,
+        let count = |active: bool| {
+            constraints
+                .iter()
+                .filter(|k| k.active == active && k.flipped)
+                .count()
+        };
+        let note = match (count(true), count(false)) {
+            (0, 0) => format!("{head}：檢查過，沒有需要修改的手順。"),
+            (a, 0) => format!("{head}：修改了 {a} 個手順。"),
+            (a, d) => format!(
+                "{head}：修改了 {a} 個手順；另有 {d} 個修改動作上做不到，沿用 {base_name}。"
+            ),
+        };
+        for s in &mut solutions {
+            s.warnings.insert(0, note.clone());
+            if let Some(n) = undone {
+                s.warnings.insert(
+                    1,
+                    format!("{head}：看完整首後想再改的 {n} 個手順動作上做不到，沒有套用。"),
+                );
             }
+            s.warnings.extend(solver::partial_warning(&skip));
         }
-        let mut base = base;
-        for s in &mut base {
-            s.warnings.insert(
-                0,
-                format!("{head} 的修正在這份譜面走不下去，改用 {base_name} 的結果。"),
-            );
-        }
-        Ok(base)
+        Ok((solutions, outlook))
     };
     match model.tuning() {
         Some(t) => crate::scoring_v3::with_tuning(t, run),
         None => run(),
     }
+}
+
+/// 模型給的手 → 每顆一條限制（有規則的自動分組整組決定）。
+fn model_constraints(
+    chart: &Chart,
+    model: &TemotoModel,
+    top: &Solution,
+    input: &Features,
+    probs: &[[f32; 2]],
+) -> Vec<Constraint> {
+    let mut constraints = vec![];
+    for (i, &ni) in input.order.iter().enumerate() {
+        let note = &chart.notes[ni];
+        let mut push = |track: bool, p: f32, v3: i8| {
+            let h = chosen_hand(p, v3, model.flip_at);
+            constraints.push(Constraint {
+                note_id: note.id.clone(),
+                time: note.time_seconds,
+                track,
+                hand: h,
+                flipped: (h == Hand::R) != (v3 == 1),
+                active: true,
+            });
+        };
+        if input.v3_hand[i] >= 0 {
+            push(false, probs[i][0], input.v3_hand[i]);
+        }
+        // WiFi（兩手 2+1）與 V3 中途換手的 Slide 不限制滑行手
+        let wifi = note
+            .path_id
+            .as_deref()
+            .and_then(|id| chart.paths.iter().find(|p| p.id == id))
+            .is_some_and(|p| p.branches.len() == 2);
+        let handover = top
+            .assignments
+            .iter()
+            .filter(|a| a.note_id == note.id && a.part == "slide")
+            .count()
+            > 1;
+        if input.v3_track[i] >= 0 && !wifi && !handover {
+            push(true, probs[i][1], input.v3_track[i]);
+        }
+    }
+    if model.grouped() {
+        apply_whole_groups(chart, input, probs, &mut constraints);
+    }
+    constraints
+}
+
+/// 每顆都照基座的手。
+fn back_to_base(mut constraints: Vec<Constraint>) -> Vec<Constraint> {
+    for k in constraints.iter_mut().filter(|k| k.flipped) {
+        k.hand = other_hand(k.hand);
+        k.flipped = false;
+    }
+    constraints
+}
+
+fn other_hand(hand: Hand) -> Hand {
+    if hand == Hand::R {
+        Hand::L
+    } else {
+        Hand::R
+    }
+}
+
+/// 第二段要換手的步驟（`changes`）改進限制裡，第一段拿掉的也重新加回；沒有限制的
+/// （WiFi、中途換手的 Slide）不動。
+fn switch_hands(
+    chart: &Chart,
+    mut constraints: Vec<Constraint>,
+    picture: &ShapeInput,
+    changes: &[usize],
+) -> Vec<Constraint> {
+    for step in changes.iter().map(|&i| &picture.steps[i]) {
+        let id = &chart.notes[step.note].id;
+        let hand = if step.hand > 0 { Hand::L } else { Hand::R };
+        if let Some(k) = constraints
+            .iter_mut()
+            .find(|k| k.track == step.track && &k.note_id == id)
+        {
+            k.flipped ^= k.hand != hand;
+            k.hand = hand;
+            k.active = true;
+        }
+    }
+    constraints
+}
+
+/// 照限制重新求解的結果，與走得通的那份限制（做不到而拿掉的 `active` 是 false）。
+struct Resolved {
+    solutions: Vec<Solution>,
+    constraints: Vec<Constraint>,
+}
+
+/// 照限制重新求解，走不下去就在卡住的時刻附近拿掉限制再試；都不行回傳 None。
+fn resolve(
+    chart: &Chart,
+    c: &SolverConfig,
+    model: &TemotoModel,
+    mut constraints: Vec<Constraint>,
+    skip: &[SkippedPart],
+) -> Option<Resolved> {
+    let mut last_fail: Option<f64> = None;
+    let mut strikes = 0;
+    let max_relax = if model.uses_base {
+        MAX_RELAX
+    } else {
+        MAX_RELAX_PURE
+    };
+    for _ in 0..=max_relax {
+        let mut rules = build_rules(&constraints);
+        rules.skip = skip.to_vec();
+        match solver::solve_constrained(chart, c, &rules) {
+            Ok(solutions) => {
+                return Some(Resolved {
+                    solutions,
+                    constraints,
+                })
+            }
+            Err(e) if e.code == "annotation_infeasible" && e.time_seconds.is_some() => {
+                let t = e.time_seconds.unwrap();
+                strikes = if last_fail.is_some_and(|l| (l - t).abs() < 1e-6) {
+                    strikes + 1
+                } else {
+                    0
+                };
+                last_fail = Some(t);
+                // 第一次只拿掉卡住處前 0.5 秒內的修正；同一處再卡住就擴大範圍、連沿用 V3 的限制也拿掉
+                let back = 0.5 * (1 + strikes) as f64;
+                let all = strikes > 0;
+                let mut removed = 0;
+                for k in constraints
+                    .iter_mut()
+                    .filter(|k| k.active && k.time >= t - back && k.time <= t + 0.05)
+                {
+                    if all || k.flipped {
+                        k.active = false;
+                        removed += 1;
+                    }
+                }
+                if removed == 0 && strikes > 3 {
+                    return None;
+                }
+            }
+            Err(_) => return None,
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -1683,6 +1872,56 @@ mod tests {
         // 和 V3 一致時不看門檻
         assert_eq!(chosen_hand(0.55, 1, 0.9), Hand::R);
         assert_eq!(chosen_hand(0.45, 0, 0.9), Hand::L);
+    }
+
+    /// 第二段只換指定的步驟：第一段拿掉的重新加回，其餘照舊；`back_to_base` 每顆都回到基座的手。
+    #[test]
+    fn second_stage_switches_only_the_asked_steps() {
+        let chart = crate::parse_chart("(120){4}1,2,7,8,E", 0.0).unwrap().chart;
+        let solution = &solver::solve(&chart, &SolverConfig::v3()).unwrap()[0];
+        let order = features(&chart, Some(solution)).order;
+        let picture = ShapeInput::new(&chart, solution, &order, &[vec![[0.5; 2]; 4]]);
+        let hands: Vec<i8> = picture.steps.iter().map(|s| s.hand).collect();
+        assert_eq!(hands, [1, 1, -1, -1]);
+        let mut constraints: Vec<Constraint> = picture
+            .steps
+            .iter()
+            .map(|s| Constraint {
+                note_id: chart.notes[s.note].id.clone(),
+                time: f64::from(s.start),
+                track: false,
+                hand: if s.hand > 0 { Hand::R } else { Hand::L },
+                flipped: false,
+                active: true,
+            })
+            .collect();
+        // 第一段想把第二顆改成左手，做不到而拿掉
+        constraints[1].hand = Hand::L;
+        constraints[1].flipped = true;
+        constraints[1].active = false;
+        let state = |list: &[Constraint]| -> Vec<(Hand, bool, bool)> {
+            list.iter().map(|k| (k.hand, k.flipped, k.active)).collect()
+        };
+        let base = [Hand::R, Hand::R, Hand::L, Hand::L];
+        assert!(back_to_base(constraints.clone())
+            .iter()
+            .zip(base)
+            .all(|(k, hand)| k.hand == hand && !k.flipped));
+        let switched = switch_hands(&chart, constraints, &picture, &[1, 2]);
+        assert_eq!(
+            state(&switched),
+            [
+                (Hand::R, false, true),
+                (Hand::L, true, true),
+                (Hand::R, true, true),
+                (Hand::L, false, true),
+            ]
+        );
+        // 再換回來就和基座相同，不算修改
+        let mut again = picture;
+        again.steps[2].hand = 1;
+        let back = switch_hands(&chart, switched, &again, &[2]);
+        assert_eq!(state(&back)[2], (Hand::L, false, true));
     }
 
     /// 模型檔標頭可以帶改動門檻（flipAt），沒寫為 0.5。

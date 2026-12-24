@@ -167,11 +167,13 @@ export interface V3SolverConfig extends BaseSolverConfig, V3PreferenceControls {
 }
 
 /**
- * Temoto 模型（修正基座的手順）。介面上只顯示系列名稱「TemotoAI-2」（山吹色、鉛丹色、浅葱色，以手標譜面訓練；2026-11-24 起主卡只有浅葱，山吹、鉛丹在更多模型裡）或
+ * Temoto 模型（修正基座的手順）。介面上只顯示系列名稱「TemotoAI-3」（萌黄色；2026-12-24 起是唯一的主卡：浅葱跑完之後再看整首的形狀、前後一起選手）、
+ * 「TemotoAI-2」（山吹色、鉛丹色、浅葱色，以手標譜面訓練；都在更多模型裡）或
  * 「TemotoAI-1」（學玩家手元影片；2026-11-22 起全部在更多模型裡：紺瑠璃、菖蒲色しょうぶいろ、瑠璃紺、菖蒲色あやめいろ、瑠璃色、茜色、常磐色），
  * 各變體只用顏色區分，不顯示 id。
  */
 export type MlModelId =
+  | 'temoto-3-moegi'
   | 'temoto-2-yamabuki'
   | 'temoto-2-entan'
   | 'temoto-2-asagi'
@@ -211,7 +213,7 @@ export interface ConfigDraft extends BaseSolverConfig {
   stairFlow: boolean;
   /** null 為純 V3。選了 Temoto 時「打法偏好」的四個控制不影響結果，介面應隱藏。 */
   mlModel: MlModelId | null;
-  /** 選的基座（沿用既有保存資料的欄位名）；選了 Temoto 模型時一律為 null（模型自帶基座）。預設是浅葱，所以預設為 null。 */
+  /** 選的基座（沿用既有保存資料的欄位名）；選了 Temoto 模型時一律為 null（模型自帶基座）。預設是 TemotoAI，所以預設為 null。 */
   v3Variant: BaseChoice | null;
 }
 
@@ -374,6 +376,27 @@ export interface AnalyzeResponse {
   diagnostics: Diagnostic[];
   chart: Chart | null;
   solutions: Solution[];
+  /** 只有 TemotoAI-3 的結果有 */
+  handOutlook?: HandOutlook;
+}
+
+/** 每一步換手的依據；標注的「動態預填」原樣送回 Rust，前端不解讀分數。 */
+export interface HandOutlook {
+  /** 每一步是哪顆的哪個部分：`<noteId>:hand`、`<noteId>:track`（和標注步驟的 key 相同），依時間 */
+  steps: string[];
+  scores: string;
+  flipAt: number;
+}
+
+/** 改了一顆的手之後，問 Rust 後面哪些步驟該跟著換。三份手都和 outlook.steps 一一對應，沒有的是 null。 */
+export interface FollowRequest {
+  outlook: HandOutlook;
+  /** 改之前確定的手：確認過的步驟，加上這次改的那一步原本的手 */
+  before: (Hand | null)[];
+  /** 改之後確定的手 */
+  after: (Hand | null)[];
+  /** 可以跟著換的步驟（還沒確認的預填）目前的手 */
+  drafts: (Hand | null)[];
 }
 
 /** Majdata 搜尋結果（Rust search_majdata_charts，camelCase）。 */
@@ -591,6 +614,11 @@ export interface NoteAnnotation {
    * 省略時有手順的步驟都是預填（舊存檔、舊標註檔的意義不變）
    */
   prefilledPart?: 'hand' | 'track';
+  /**
+   * 這顆的預填有從影片推測的：那是實際打法的觀察，「動態預填」不動它。
+   * 省略時是模型填的，或是分不出來的舊存檔；沒有預填時一定省略
+   */
+  prefilledFrom?: 'video';
   memo?: string;
   /** 最後編輯的標註者 */
   by?: string;
