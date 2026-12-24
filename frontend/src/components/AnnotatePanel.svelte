@@ -651,6 +651,8 @@
     doubt: Confidence | null;
     memo: string | null;
     prefilled: boolean;
+    /** 剛剛由動態預填換過手的預填。 */
+    followed: boolean;
     pendingStart: boolean;
   }
 
@@ -661,6 +663,7 @@
       const text = stepSummary(step, human);
       const first = step.part === 'hand' || !step.note.hasHead;
       const confidence = human ? stepConfidence(step.note, human, step.part) : 'sure';
+      const prefilled = isPrefilledPart(own, step.part);
       return {
         step,
         index,
@@ -672,7 +675,8 @@
         differs: stepDiffers(step, own),
         doubt: confidence === 'sure' ? null : confidence,
         memo: first && human?.memo ? human.memo : null,
-        prefilled: isPrefilledPart(own, step.part),
+        prefilled,
+        followed: prefilled && annotation.followed.has(step.key),
         pendingStart: pending?.key === step.key,
       };
     }),
@@ -1326,6 +1330,19 @@
           <input type="checkbox" checked={annotation.autoAdvance} onchange={(event) => annotation.setAutoAdvance(event.currentTarget.checked)} />
           <span>標完自動跳到下一步</span>
         </label>
+        <label class="check" title="改了左右手後，後面還沒確認的預填會重新判斷，該換手的一起換">
+          <input type="checkbox" checked={annotation.follow} onchange={(event) => annotation.setFollow(event.currentTarget.checked)} />
+          <span>
+            動態預填
+            <span class="field-hint help">照你改的手重新判斷後面的預填，確認過的不動。</span>
+          </span>
+        </label>
+        {#if !annotation.followReady && stats.prefilled > 0}
+          <!-- 關掉時留著這一行的位置：少一行，捲到底的面板會往下移，再點一次就按到上面那個開關。 -->
+          <p class="xsmall muted" style:visibility={annotation.follow ? null : 'hidden'}>
+            {session.desktop ? '動態預填要用 TemotoAI-3 分析的結果。' : '瀏覽器預覽沒有 Rust 核心，不能用動態預填。'}
+          </p>
+        {/if}
       </section>
     </div>
 
@@ -1356,6 +1373,11 @@
             <span class="badge" role="status">選取分支終點</span>
             <span class="spacer"></span>
             <button class="btn btn--ghost" onclick={() => annotation.cancelMark()} title="取消標記分支（Esc）">取消</button>
+          {:else if annotation.followed.size > 0}
+            <!-- 寫在清單上方，不用通知：通知會蓋住剛換掉的那幾列。 -->
+            <span class="spacer"></span>
+            <span class="badge" role="status">動態預填 {annotation.followed.size} 步</span>
+            <button class="btn btn--ghost" onclick={() => annotation.undoFollow()} title="只把動態預填換過的步驟換回來，你改的那一步不變">復原</button>
           {/if}
         </div>
         <div class="head-layer head-bar" class:is-shut={!picking} inert={!picking}>
@@ -1491,7 +1513,8 @@
               {#if row.differs}<span class="badge" title="與模型方案不同">≠模型</span>{/if}
               {#if row.doubt}<span class="badge badge--quiet">{CONFIDENCE_LABEL[row.doubt]}</span>{/if}
               {#if row.memo}<span class="badge badge--quiet" title={row.memo}>備註</span>{/if}
-              {#if row.prefilled}<span class="badge badge--quiet">預填</span>{/if}
+              {#if row.followed}<span class="badge">動態預填</span>
+              {:else if row.prefilled}<span class="badge badge--quiet">預填</span>{/if}
               {#if row.pendingStart}<span class="badge">分支起點</span>{/if}
               {#if groupStartNote?.id === step.note.id && row.first}<span class="badge">分組第一顆</span>{/if}
               {#if row.first}

@@ -205,6 +205,11 @@ export function isPrefilledPart(mark: NoteAnnotation | undefined, part: StepPart
   return prefilledParts(mark)[part];
 }
 
+/** 這一步是還沒確認的預填，而且不是從影片推測的。 */
+export function isModelDraft(mark: NoteAnnotation | undefined, part: StepPart): boolean {
+  return isPrefilledPart(mark, part) && mark?.prefilledFrom === undefined;
+}
+
 /**
  * 記下哪幾步是預填（就地修改），沒有手的步驟不算。只要有一步是預填 prefilled 就是 true，
  * 只認 prefilled 的程式（評測、訓練腳本）會整顆略過，不會把預填當成真人資料；
@@ -216,11 +221,19 @@ export function setPrefilled(mark: NoteAnnotation, parts: Record<StepPart, boole
   delete mark.prefilledPart;
   if (!hand && !track) {
     delete mark.prefilled;
+    delete mark.prefilledFrom;
     return;
   }
   mark.prefilled = true;
   if (!track && mark.track !== undefined) mark.prefilledPart = 'hand';
   else if (!hand && mark.hand !== undefined) mark.prefilledPart = 'track';
+}
+
+/** 兩步取自不同的兩筆、組成 mark 時，記下各步是不是預填、是不是影片推測的（就地修改）。 */
+function joinPrefilled(mark: NoteAnnotation, hand: NoteAnnotation | undefined, track: NoteAnnotation | undefined): void {
+  const drafts = { hand: isPrefilledPart(hand, 'hand'), track: isPrefilledPart(track, 'track') };
+  setPrefilled(mark, drafts);
+  if ((drafts.hand && hand?.prefilledFrom) || (drafts.track && track?.prefilledFrom)) mark.prefilledFrom = 'video';
 }
 
 /** 只留真人確認過的步驟：拿掉預填的手（信心與備註照舊）；沒有剩下任何手時回傳 undefined。送去比對用。 */
@@ -235,6 +248,7 @@ export function humanMark(mark: NoteAnnotation | undefined): NoteAnnotation | un
   }
   delete out.prefilled;
   delete out.prefilledPart;
+  delete out.prefilledFrom;
   return out.hand !== undefined || out.track !== undefined ? out : undefined;
 }
 
@@ -265,7 +279,7 @@ export function composeMark(
   }
   const by = hand?.by ?? track?.by;
   if (by) out.by = by;
-  setPrefilled(out, { hand: isPrefilledPart(hand, 'hand'), track: isPrefilledPart(track, 'track') });
+  joinPrefilled(out, hand, track);
   return isEmptyMark(out) ? undefined : out;
 }
 
@@ -321,6 +335,7 @@ export function cleanMark(value: unknown): NoteAnnotation | null {
   if (raw.prefilled === true) {
     mark.prefilled = true;
     if (raw.prefilledPart === 'hand' || raw.prefilledPart === 'track') mark.prefilledPart = raw.prefilledPart;
+    if (raw.prefilledFrom === 'video') mark.prefilledFrom = 'video';
   }
   if (text(raw.memo)) mark.memo = text(raw.memo);
   if (text(raw.by)) mark.by = text(raw.by);
@@ -1136,7 +1151,7 @@ function combineParts(handFrom: NoteAnnotation, trackFrom: NoteAnnotation): Note
   if (out.hand !== undefined && out.track !== undefined && trackConfidence !== confidence) {
     out.trackConfidence = trackConfidence;
   }
-  setPrefilled(out, { hand: isPrefilledPart(handFrom, 'hand'), track: isPrefilledPart(trackFrom, 'track') });
+  joinPrefilled(out, handFrom, trackFrom);
   return out;
 }
 

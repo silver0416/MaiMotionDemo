@@ -82,7 +82,7 @@ function readStorage(key: string): string | null {
 }
 
 /** 第一次同步時兩邊不一樣要問的偏好：外觀與標註者。其他偏好（上次的選擇、清單排序）雲端的優先，不問。 */
-const ASKED_PREFS = ['pref.theme', 'pref.annotator', 'pref.annotateAdvance'];
+const ASKED_PREFS = ['pref.theme', 'pref.annotator', 'pref.annotateAdvance', 'pref.annotateFollow'];
 
 /** 兩邊都有、值又不同的欄位。 */
 function differing(keys: Iterable<string>, local: Record<string, unknown>, remote: Record<string, unknown>): string[] {

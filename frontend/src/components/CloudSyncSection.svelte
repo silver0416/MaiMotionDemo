@@ -67,6 +67,7 @@
     'pref.theme': '外觀',
     'pref.annotator': '標注者名稱',
     'pref.annotateAdvance': '標完自動跳下一顆',
+    'pref.annotateFollow': '動態預填',
   };
 
   function heldTitle(object: SyncObject): string {

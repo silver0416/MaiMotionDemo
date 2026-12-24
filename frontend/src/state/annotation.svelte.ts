@@ -1,6 +1,6 @@
 // 真人手順標註的編輯狀態：跟著目前開啟的譜面紀錄，改動後自動寫回紀錄。
 
-import { CANCELLED, appVersion, evaluateAnnotation, nextRequestId } from '../lib/api';
+import { CANCELLED, appVersion, evaluateAnnotation, followEdit, nextRequestId } from '../lib/api';
 import {
   type AnnotationBranch,
   type AnnotationDraft,
@@ -13,6 +13,7 @@ import {
   humanMark,
   inBranch,
   isEmptyMark,
+  isModelDraft,
   isPrefilledPart,
   dependsOn,
   lineAt,
@@ -50,6 +51,7 @@ import {
 } from '../lib/annotation';
 import { configEquals, projectConfig, withScoring, type ScoringChoice } from '../lib/contract';
 import { STORE_EVALUATIONS, dbDeleteKeys, dbGetAllByIndex, dbPut, hashText, quickHash, stableJson } from '../lib/db';
+import { followRequest, stepHand } from '../lib/follow';
 import { onPrefChange, readPref, writePref } from '../lib/prefs';
 import type { AnnotateShortcut } from '../lib/shortcuts';
 import { rebaseDraft } from '../lib/sync/format';
@@ -73,6 +75,16 @@ import { SCORING_REVISION, SOLVER_REVISION, session } from './session.svelte';
 import { toasts } from './toasts.svelte';
 
 const SAVE_DELAY = 400;
+const FOLLOW_TOAST = 'annotation-follow';
+
+/** 因為前面改了手而跟著換的一步：在哪條線、哪顆的哪個部分，換成哪隻手。 */
+interface FollowedStep {
+  key: string;
+  noteKey: string;
+  part: StepPart;
+  line: string;
+  hand: Hand;
+}
 
 /**
  * 換手照時間排好，從 first（開始滑的手）起依序交替，每次都換到另一隻手。
@@ -200,6 +212,14 @@ export class AnnotationStore {
   annotator = $state(readPref('annotator') ?? '');
   /** 標完一顆後自動跳到下一顆。 */
   autoAdvance = $state(readPref('annotateAdvance') !== 'off');
+  /** 動態預填：改一顆的手時，後面還沒確認的預填跟著換手。 */
+  follow = $state(readPref('annotateFollow') !== 'off');
+  /** 最近一次跟著換手的步驟；下一次改手、預填、復原或換紀錄時清掉。 */
+  #follows = $state.raw<readonly FollowedStep[]>([]);
+  /** 其中還沒確認、也沒再改過的步驟 key：清單上標出來，可以一次復原。 */
+  followed: ReadonlySet<string> = $derived(
+    new Set(this.#follows.filter((item) => this.#draftHand(item) === item.hand).map((item) => item.key)),
+  );
   filter = $state<ListFilter>('all');
 
   /** 目前紀錄的比對暫存，以 slot 為鍵（見 StoredEvaluation）；比對結果、進度與錯誤的 getter 在檔尾。 */
@@ -217,9 +237,10 @@ export class AnnotationStore {
   #saved: AnnotationDraft | null = null;
 
   constructor() {
-    // 標註者名稱與自動跳下一顆是跨裝置同步的偏好：別的視窗或雲端同步改了就跟著換。
+    // 標註者名稱與這幾個開關是跨裝置同步的偏好：別的視窗或雲端同步改了就跟著換。
     onPrefChange('annotator', () => (this.annotator = readPref('annotator') ?? ''));
     onPrefChange('annotateAdvance', () => (this.autoAdvance = readPref('annotateAdvance') !== 'off'));
+    onPrefChange('annotateFollow', () => (this.follow = readPref('annotateFollow') !== 'off'));
   }
 
   /** 依時間排序的音符（同時音維持譜面順序）。 */
@@ -274,6 +295,7 @@ export class AnnotationStore {
     this.pendingStart = null;
     this.groupStart = null;
     this.endPicking();
+    this.#follows = [];
     this.draft = (record && cleanDraft(record.annotation)) ?? emptyDraft(record ? recordTitle(record) : '');
     if (record && !this.draft.title) this.draft.title = recordTitle(record);
     this.#saved = $state.snapshot(this.draft) as AnnotationDraft;
@@ -297,6 +319,11 @@ export class AnnotationStore {
   setAutoAdvance(on: boolean): void {
     this.autoAdvance = on;
     writePref('annotateAdvance', on ? 'on' : 'off');
+  }
+
+  setFollow(on: boolean): void {
+    this.follow = on;
+    writePref('annotateFollow', on ? 'on' : 'off');
   }
 
   #touch(): void {
@@ -597,15 +624,102 @@ export class AnnotationStore {
     this.#touch();
   }
 
+  // ---- 動態預填：改一顆的手，後面還沒確認的預填跟著換手 ----
+
+  /** 目前的結果附了換手的依據（TemotoAI-3），後面才算得出來要不要換手。 */
+  get followReady(): boolean {
+    return session.desktop && !!session.response?.handOutlook;
+  }
+
+  /** 改這顆這幾步的手；有哪一步從一隻手換成另一隻時，後面還沒確認的預填跟著換手。 */
+  #changeHands(note: Note, parts: StepPart[], change: (mark: NoteAnnotation) => void): void {
+    const hands = () => parts.map((part) => stepHand(this.mark(note), part));
+    const before = hands();
+    this.#edit(note, parts, change);
+    const after = hands();
+    const swapped = new Map<string, Hand>();
+    parts.forEach((part, index) => {
+      const was = before[index];
+      if (was && after[index] && after[index] !== was) swapped.set(`${note.id}:${part}`, was);
+    });
+    if (swapped.size > 0) void this.#followEdit(swapped);
+  }
+
+  /** 問核心後面哪些預填該跟著換手，照著換掉（仍是預填）。 */
+  async #followEdit(swapped: ReadonlyMap<string, Hand>): Promise<void> {
+    this.#follows = [];
+    const { recordId, steps } = this;
+    const { result } = session;
+    const outlook = result?.response.handOutlook;
+    if (!this.follow || !session.desktop || !outlook) return;
+    const rows = steps.map((step) => {
+      const mark = this.stepMark(step);
+      return {
+        key: step.key,
+        time: step.time,
+        hand: stepHand(mark, step.part),
+        draft: isModelDraft(mark, step.part),
+        line: this.lineOfStep(step.note, step.part),
+      };
+    });
+    const request = followRequest($state.snapshot(outlook), rows, swapped);
+    if (!request) return;
+    let keys: Set<string>;
+    try {
+      keys = new Set(await followEdit(request));
+    } catch (error) {
+      toasts.show({ id: FOLLOW_TOAST, tone: 'warn', title: '動態預填失敗', body: String(error) });
+      return;
+    }
+    // 等核心的時候換了紀錄或結果、或又改回原本的手，就不套用；後面被改過或確認過的步驟也不動。
+    const back = steps.some((step) => stepHand(this.stepMark(step), step.part) === swapped.get(step.key));
+    if (back || this.recordId !== recordId || session.result !== result) return;
+    const follows = steps.flatMap((step, index): FollowedStep[] => {
+      const { hand, line } = rows[index];
+      if (!hand || !step.note.key || !keys.has(step.key)) return [];
+      return [{ key: step.key, noteKey: step.note.key, part: step.part, line, hand: hand === 'L' ? 'R' : 'L' }];
+    });
+    this.#follows = follows.filter((item) => this.#switchDraft(item));
+    if (this.#follows.length > 0) this.#touch();
+  }
+
+  /** 把跟著換的步驟換回來；已經確認或又改過的不動，使用者自己改的那一步也不變。 */
+  undoFollow(): void {
+    const undone = this.#follows.filter((item) => this.#switchDraft({ ...item, hand: item.hand === 'L' ? 'R' : 'L' }));
+    this.#follows = [];
+    if (undone.length > 0) this.#touch();
+  }
+
+  /** 這一步還沒確認的模型預填用哪隻手；已經確認、改由影片填、或沒有手時是 null。 */
+  #draftHand({ noteKey, part, line }: FollowedStep): Hand | null {
+    const mark = lineMarks(this.draft, line)?.[noteKey];
+    return isModelDraft(mark, part) ? stepHand(mark, part) : null;
+  }
+
+  /** 還沒確認的預填用的是另一隻手時換成這隻（仍是預填）；有換到時回傳 true。 */
+  #switchDraft(item: FollowedStep): boolean {
+    const now = this.#draftHand(item);
+    const marks = lineMarks(this.draft, item.line);
+    if (!marks || now === null || now === item.hand) return false;
+    const next: NoteAnnotation = { ...marks[item.noteKey] };
+    if (item.part === 'hand') next.hand = item.hand;
+    else {
+      next.track = item.hand;
+      if (next.handovers) next.handovers = alternateHandovers(next.handovers, item.hand);
+    }
+    marks[item.noteKey] = next;
+    return true;
+  }
+
   setHand(note: Note, hand: Hand | undefined): void {
-    this.#edit(note, ['hand'], (mark) => {
+    this.#changeHands(note, ['hand'], (mark) => {
       if (hand) mark.hand = hand;
       else delete mark.hand;
     });
   }
 
   setTrack(note: Note, track: TrackHand | undefined): void {
-    this.#edit(note, ['track'], (mark) => {
+    this.#changeHands(note, ['track'], (mark) => {
       if (track) mark.track = track;
       else delete mark.track;
       if (track === 'LR') delete mark.handovers;
@@ -617,7 +731,7 @@ export class AnnotationStore {
   /** 快捷鍵 Shift+A／D：這顆需要的部分都設成同一隻手。 */
   setAll(note: Note, hand: Hand): void {
     const need = neededParts(note);
-    this.#edit(note, this.#parts(note), (mark) => {
+    this.#changeHands(note, this.#parts(note), (mark) => {
       if (need.hand) mark.hand = hand;
       if (need.track) {
         mark.track = hand;
@@ -755,7 +869,10 @@ export class AnnotationStore {
       }
       if (filled) count += 1;
     }
-    if (count > 0) this.#touch();
+    if (count > 0) {
+      this.#follows = [];
+      this.#touch();
+    }
     return count;
   }
 
@@ -801,12 +918,16 @@ export class AnnotationStore {
           setTrackConfidence(note, out, confidence);
         }
         setPrefilled(out, { ...prefilled, [part]: true });
+        out.prefilledFrom = 'video';
         lineMarksOf[note.key] = out;
         filled = true;
       }
       if (filled) count += 1;
     }
-    if (count > 0) this.#touch();
+    if (count > 0) {
+      this.#follows = [];
+      this.#touch();
+    }
     return count;
   }
 
@@ -1106,6 +1227,7 @@ export class AnnotationStore {
     }
     setTrackConfidence(note, out, trackConfidence);
     setPrefilled(out, { ...prefilled, [part]: isPrefilledPart(source, part) });
+    if (isPrefilledPart(source, part) && source.prefilledFrom) out.prefilledFrom = source.prefilledFrom;
     if (source.by && !out.by) out.by = source.by;
     marks[note.key] = out;
   }

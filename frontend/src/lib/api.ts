@@ -9,6 +9,7 @@ import type {
   AppPackage,
   ChartSearchPayload,
   DownloadedUpdate,
+  FollowRequest,
   PreviousVersion,
   ReleaseNote,
   MajdataChartSummary,
@@ -63,6 +64,15 @@ export async function chartNoteKeys(source: string): Promise<string[]> {
 export async function chartAutoGroups(source: string, firstSeconds: number): Promise<string[][]> {
   const { invoke } = await import('@tauri-apps/api/core');
   return await invoke<string[][]>('chart_auto_groups', { source, firstSeconds });
+}
+
+/**
+ * 標注時改了一顆的手：回傳後面該跟著換手的步驟（outlook.steps 裡的名稱）。
+ * 只重算機率、不求解，幾毫秒就好，也不會取消進行中的分析。
+ */
+export async function followEdit(request: FollowRequest): Promise<string[]> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  return await invoke<string[]>('follow_edit', { request });
 }
 
 /** 經由 Rust 搜尋 Majdata；前端不直接連線外部網站。失敗時 reject 可讀的字串。 */
