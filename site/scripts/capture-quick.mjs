@@ -636,6 +636,8 @@ async function startApp() {
   const records = await cdp.evalJs(`document.querySelectorAll('.records-body li.item').length`);
   if (records !== 0) throw new Error(`啟動時譜面紀錄數是 ${records}，不是 0：設定檔可能沒有隔離成功，停止。`);
   await sleep(2500);
+  // 第一次開啟會跳介紹通知（例如雲端同步），不會自己收掉、又蓋在右欄上：按通知上的關閉鈕再拍。
+  await cdp.waitFor(`(() => { document.querySelectorAll('.toast button[aria-label="關閉通知"]').forEach((b) => b.click()); return !document.querySelector('.toast'); })()`, 10000);
   await checkViewport(cdp);
   return cdp;
 }

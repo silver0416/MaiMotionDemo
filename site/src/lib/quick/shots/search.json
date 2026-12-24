@@ -1,6 +1,6 @@
 {
   "flow": "search",
-  "app": "1.3.4",
+  "app": "1.5.0",
   "viewport": {
     "width": 1280,
     "height": 800,
@@ -10,32 +10,32 @@
     {
       "id": "home",
       "src": "/shots/quick/search-home.webp",
-      "bytes": 54068
+      "bytes": 54008
     },
     {
       "id": "dialog",
       "src": "/shots/quick/search-dialog.webp",
-      "bytes": 48278
+      "bytes": 48312
     },
     {
       "id": "typed",
       "src": "/shots/quick/search-typed.webp",
-      "bytes": 47424
+      "bytes": 47418
     },
     {
       "id": "results",
       "src": "/shots/quick/search-results.webp",
-      "bytes": 71726
+      "bytes": 71710
     },
     {
       "id": "preview",
       "src": "/shots/quick/search-preview.webp",
-      "bytes": 71702
+      "bytes": 71644
     },
     {
       "id": "loaded",
       "src": "/shots/quick/search-loaded.webp",
-      "bytes": 88700
+      "bytes": 89202
     }
   ],
   "steps": [
