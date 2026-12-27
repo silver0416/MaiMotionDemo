@@ -2,7 +2,7 @@
 
 把 simai 譜面變成可播放的左右手動作動畫，在 maimai 圓盤上呈現 Tap、Hold、Touch、Slide 的打法，並比較不同的雙手分配方案。
 
-下載：[Windows x64](https://github.com/silver0416/MaiMotionDemo/releases/download/v1.5.0/MaiMotionDemo-v1.5.0-windows-x64.exe) · [macOS（universal）](https://github.com/silver0416/MaiMotionDemo/releases/download/v1.5.0/MaiMotionDemo-v1.5.0-macos-universal.zip) · [Linux AppImage](https://github.com/silver0416/MaiMotionDemo/releases/download/v1.5.0/MaiMotionDemo-v1.5.0-linux-x64.AppImage) · [Linux deb](https://github.com/silver0416/MaiMotionDemo/releases/download/v1.5.0/MaiMotionDemo-v1.5.0-linux-x64.deb) · [所有版本](https://github.com/silver0416/MaiMotionDemo/releases) · [使用手冊](USER_GUIDE.md)
+下載：[Windows x64](https://github.com/silver0416/MaiMotionDemo/releases/download/v1.5.1/MaiMotionDemo-v1.5.1-windows-x64.exe) · [macOS（universal）](https://github.com/silver0416/MaiMotionDemo/releases/download/v1.5.1/MaiMotionDemo-v1.5.1-macos-universal.zip) · [Linux AppImage](https://github.com/silver0416/MaiMotionDemo/releases/download/v1.5.1/MaiMotionDemo-v1.5.1-linux-x64.AppImage) · [Linux deb](https://github.com/silver0416/MaiMotionDemo/releases/download/v1.5.1/MaiMotionDemo-v1.5.1-linux-x64.deb) · [所有版本](https://github.com/silver0416/MaiMotionDemo/releases) · [使用手冊](USER_GUIDE.md)
 
 ## 使用
 
@@ -22,10 +22,12 @@
 - 評分方式：預設是 TemotoAI-3（萌黄色），在人類動作 V4.3（兼顧移動、左右分工、連打與折返負荷）的結果上修正手順，再把整首譜前後一起看，決定每一步用哪隻手；基座 V4.3、V4.1、V4、V3.2、V3.1、V3，以及 TemotoAI-2 與 TemotoAI-1（以顏色區分）收在「顯示更多模型」
 - Slide 預設沿星星畫到終點，一隻手的手掌能同時蓋住相鄰的線條或順手點到 Tap；可切換為依判定區跳區抄近
 - 最多比較三種雙手方案，可在「參數」調整打法偏好後重新生成
+- 使用 TemotoAI-3 時會標出模型沒把握的地方，檢查與標注時可以先看這些步驟
 - 0.25×–2× 播放、拖曳定位、循環片段、點選音符查看分配
 - 時間軸可加標籤（按 M 或雙擊時間軸上方），拖曳片段把手設定循環範圍
 - 「音符」可一鍵選取目前播放時間最接近的音符
 - 譜面紀錄可分資料夾、加標籤、篩選與排序；多選後可批量移動、加標籤、刪除，或把多份標記檔匯出成一個檔案、一次匯入
+- 可匯入手順檔（`.maimotion-results.zip`），載入裡面的譜面不用再分析；標記指示檔（`.maimotion-task.json`）則用來請人標注指定的段落
 - 「標註」記錄真人實際的左右手、Slide 換手與備註，可複製分享、匯入合併（「新增」也能直接貼標註檔），並和模型比對；逐顆清單可多選後一次標左右手、建立分組或分支
 - 「影片同步」開獨立視窗對照 YouTube 手元影片或自己錄的影片：對齊一次後，選音符就自動慢速播放那一段；播放、暫停與速度兩個視窗同步，對齊會照譜面與影片記住
 - 每次開啟自動檢查更新，可以直接在程式內下載新版並重新啟動，舊版會自動移除
