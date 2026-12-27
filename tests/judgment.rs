@@ -100,8 +100,9 @@ fn contact_can_glide_after_one_judgment_frame() {
             .map(|a| a.hand)
             .collect();
         assert!(tapped.windows(2).all(|p| p[0] == p[1]));
-        // 128 分音只有 9.4ms，連一幀都不到，不能靠滑移完成。
-        assert_eq!(run("(200){4}8h[1:1],{128}2,3,4,E", c).status, "no_solution");
+        // 128 分音只有 9.4ms，連一幀都不到，平常不能靠滑移完成；V3 走不下去時才放寬（見 stuck_charts.rs）。
+        let status = run("(200){4}8h[1:1],{128}2,3,4,E", c.clone()).status;
+        assert_eq!(status, if c.is_v3() { "ok" } else { "no_solution" });
     }
 }
 

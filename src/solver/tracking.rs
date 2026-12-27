@@ -7,6 +7,9 @@
 //! - `slideShortcut`：依判定佇列把路線換成抄近路線，手在尾判正解時刻完成最後一區。
 //! - 星星重疊的 Slide（見 overlapping）：追著先出發那條的手順著畫，就同時畫過後出發的那條。
 //! - 判定佇列相同、較晚出發的 Slide（見 sweeping）：先出發那條放開後，由畫後一條的那一筆畫完。
+//! - 重複寫的 WiFi、同一顆星星一次出發的一整把 Slide（見 following）：只畫帶頭的一條，其餘跟著。
+//! - 順路就能碰完整條的 Slide（見 absorbing）：只在求解器補救時用。
+//! - 沒寫長度的 Touch Hold：按一下就算完成，照 Touch 處理。
 
 use super::{slide_critical_window, CARRY_TOLERANCE, EPS, JUDGE_FRAME};
 use crate::judge::{self, Route};
@@ -15,6 +18,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// 同時完成的判定區離正解區間邊緣至少留這麼多時間。
 const WINDOW_MARGIN: f64 = 2.0 * JUDGE_FRAME;
+/// 同一刻從同一點出發、星星重疊的 Slide 至少這麼多條，就固定由最長的一條帶著畫。
+const FAN_MIN: usize = 4;
+/// Slide 從星星頭判定前這麼多秒起就開始收判定（MajdataPlay SlideBase）。
+const SLIDE_OPEN_SECONDS: f64 = 0.05;
 
 fn path_index(chart: &Chart, note: usize) -> Option<usize> {
     let id = chart.notes[note].path_id.as_ref()?;
@@ -213,8 +220,103 @@ fn sweeping(chart: &Chart, tracking: &Chart, slides: &[usize]) -> Vec<(usize, us
     out
 }
 
+/// 不必自己派手、跟著另一條一起畫完的 Slide：(跟著的, 帶頭的)。
+/// - 起點、終點與時間都相同的 WiFi（譜面把同一條重複寫好幾次）：畫一條就等於都畫了。
+/// - 同一刻從同一點出發、星星重疊的 Slide 有 FAN_MIN 條以上（5<7*<8*<1…）：畫最長的一條就依序
+///   畫完其餘各條。逐條決定誰帶著誰的話，組合隨條數以階乘成長，同一刻就會算到上限。
+fn following(chart: &Chart, overlaps: &[(usize, usize)], slides: &[usize]) -> Vec<(usize, usize)> {
+    let span = |i: usize| {
+        let n = &chart.notes[i];
+        (n.motion_start.unwrap(), n.motion_end.unwrap())
+    };
+    let path = |i: usize| &chart.paths[path_index(chart, i).unwrap()];
+    let mut out: Vec<(usize, usize)> = vec![];
+    let mut heads: Vec<usize> = vec![];
+    for &i in slides.iter().filter(|i| path(**i).branches.len() == 2) {
+        let twin = heads.iter().copied().find(|&j| {
+            path(j).start_button == path(i).start_button
+                && path(j).end_button == path(i).end_button
+                && same(span(j).0, span(i).0)
+                && same(span(j).1, span(i).1)
+        });
+        match twin {
+            Some(j) => out.push((i, j)),
+            None => heads.push(i),
+        }
+    }
+    // 每條的帶頭：同時出發、和它重疊的那些裡最長的一條（同樣長取先寫的）。
+    let mut fans: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for &i in slides {
+        let lead = overlaps
+            .iter()
+            .filter(|(b, a)| *b == i && same(span(*a).0, span(i).0))
+            .map(|(_, a)| *a)
+            .chain([i])
+            .min_by(|a, b| span(*b).1.total_cmp(&span(*a).1).then(a.cmp(b)))
+            .unwrap();
+        if lead != i {
+            fans.entry(lead).or_default().push(i);
+        }
+    }
+    for (lead, members) in fans {
+        if members.len() + 1 >= FAN_MIN && !out.iter().any(|(i, _)| *i == lead) {
+            out.extend(members.into_iter().map(|i| (i, lead)));
+        }
+    }
+    out
+}
+
+/// 順路畫完配對 (b, a, 完成時刻)：手準時追著 a 的星星畫，途中就依序碰過 b 的每一個判定區，而且在
+/// b 的 Critical Perfect 區間內碰到最後一區（例如 6<4、8>4、2>4 先後出發、速度略有不同、一起收在
+/// 4：真人只畫一筆）。Slide 在頭判前就開始收判定，手先經過 b 的起點也算。
+fn absorbing(chart: &Chart, tracking: &Chart, slides: &[usize]) -> Vec<(usize, usize, f64)> {
+    let mut out = vec![];
+    for &b in slides {
+        let queue = &chart.paths[path_index(chart, b).unwrap()].judge_areas;
+        if queue.is_empty() {
+            continue;
+        }
+        let n = &chart.notes[b];
+        let start = n.motion_start.unwrap();
+        let (_, (low, high)) = judge_window(chart, b);
+        for &a in slides {
+            let m = &tracking.notes[a];
+            let (a0, a1) = (m.motion_start.unwrap(), m.motion_end.unwrap());
+            if a == b || a0 > start + EPS || a1 < start + JUDGE_FRAME {
+                continue;
+            }
+            let from = ((n.time_seconds - SLIDE_OPEN_SECONDS - a0) / (a1 - a0)).clamp(0.0, 1.0);
+            let trace: Vec<Point> = slice(
+                &tracking.paths[path_index(tracking, a).unwrap()].samples,
+                from,
+                1.0,
+            )
+            .iter()
+            .map(|s| Point { x: s.x, y: s.y })
+            .collect();
+            let total = judge::polyline_length(&trace);
+            let Some(done) = judge::simulate_route(&trace, &[queue.as_slice()], None) else {
+                continue;
+            };
+            if total <= EPS {
+                continue;
+            }
+            let at = a0 + (from + done[0] / total * (1.0 - from)) * (a1 - a0);
+            if at >= low + WINDOW_MARGIN && at <= high - WINDOW_MARGIN {
+                out.push((b, a, at));
+            }
+        }
+    }
+    out
+}
+
 pub(super) fn tracking_chart(chart: &Chart, c: &SolverConfig) -> Chart {
     let mut out = chart.clone();
+    for n in &mut out.notes {
+        if n.kind == "touchHold" && n.end_seconds <= n.time_seconds + EPS {
+            n.kind = "touch".into();
+        }
+    }
     let slides: Vec<usize> = (0..chart.notes.len())
         .filter(|i| path_index(chart, *i).is_some())
         .collect();
@@ -374,13 +476,30 @@ pub(super) fn tracking_chart(chart: &Chart, c: &SolverConfig) -> Chart {
 
     // 用調整過的路線與結束時間比對；WiFi 有三條線，不參與。
     let plain: Vec<usize> = slides.iter().copied().filter(|i| !wifi(*i)).collect();
-    for (b, a) in overlapping(&out, &plain) {
+    let overlaps = overlapping(&out, &plain);
+    let follows = following(&out, &overlaps, &slides);
+    let led = |i: usize| follows.iter().any(|(b, _)| *b == i);
+    for (b, a) in overlaps {
         let p = path_index(&out, b).unwrap();
         out.paths[p].hand_routes.carriers.push(a);
     }
     for (s, l) in sweeping(chart, &out, &plain) {
         let p = path_index(&out, s).unwrap();
         out.paths[p].hand_routes.sweepers.push(l);
+    }
+    // 一把一起畫的 Slide：帶頭的要照星星畫，跟著的才都碰得到，不和別條張開一起覆蓋、也不順路畫完。
+    let grouped = |i: usize| led(i) || follows.iter().any(|(_, a)| *a == i);
+    for (b, a, at) in absorbing(chart, &out, &plain) {
+        if !grouped(b) {
+            let p = path_index(&out, b).unwrap();
+            out.paths[p].hand_routes.absorbers.push((a, at));
+        }
+    }
+    for &i in &plain {
+        let p = path_index(&out, i).unwrap();
+        let whole = grouped(i);
+        let bundles = &mut out.paths[p].hand_routes.bundles;
+        bundles.retain(|(j, _)| !whole && !grouped(*j));
     }
 
     // 畫完的 WiFi：三顆星星都走到終點。中央＋一側由同一手掌沿兩顆星星的中點覆蓋、
@@ -426,13 +545,26 @@ pub(super) fn tracking_chart(chart: &Chart, c: &SolverConfig) -> Chart {
                     });
                 if in_window {
                     routes.wifi_all = Some(sweep);
+                } else {
+                    // 慢的 WiFi：手掌比星星早很多就碰到最後一區。前段放慢，三條都落在區間內就做得到。
+                    routes.wifi_all_slow = judge::simulate_route(&points, &queues, Some(palm))
+                        .and_then(|done| {
+                            let route = Route {
+                                points: points.clone(),
+                                completions: done.iter().map(|d| d / total.max(EPS)).collect(),
+                            };
+                            timed(&route, start, end, &[window; 3])
+                        });
                 }
             }
-            let usable = (0..2).any(|s| routes.wifi_pair[s].is_some()) || routes.wifi_all.is_some();
+            let usable = (0..2).any(|s| routes.wifi_pair[s].is_some())
+                || routes.wifi_all.is_some()
+                || routes.wifi_all_slow.is_some();
             if usable {
                 out.paths[path_index(chart, i).unwrap()].hand_routes = routes;
             }
         }
+        follow(&mut out, &follows);
         return out;
     }
 
@@ -475,5 +607,16 @@ pub(super) fn tracking_chart(chart: &Chart, c: &SolverConfig) -> Chart {
         out.notes[i].motion_end = Some(finish);
         out.notes[i].end_seconds = finish;
     }
+    follow(&mut out, &follows);
     out
+}
+
+/// 記下誰跟著誰畫；WiFi 的手部路線算完才寫，不然會被整筆換掉。
+fn follow(out: &mut Chart, follows: &[(usize, usize)]) {
+    for &(b, a) in follows {
+        let p = path_index(out, b).unwrap();
+        out.paths[p].hand_routes.follows = Some(a);
+        let p = path_index(out, a).unwrap();
+        out.paths[p].hand_routes.followers.push(b);
+    }
 }

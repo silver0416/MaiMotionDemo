@@ -40,6 +40,9 @@ fn initial() -> State {
         resumed: Default::default(),
         used_early_slide: false,
         used_touch_group: false,
+        rescue: false,
+        no_gap: false,
+        used_absorb: false,
         bundled: BTreeMap::new(),
         bundle_lead: BTreeMap::new(),
         used_bundle: false,
@@ -292,4 +295,56 @@ fn lookahead_window_is_bounded_by_groups_and_seconds() {
     assert_eq!(look.window(0.5).len(), 1);
     assert_eq!(look.window(0.1).len(), 0);
     assert_eq!(look.revisit(ContactKey::Button(2), 0.5), Some(1.0));
+}
+/// 刷鍵每一步剛好 0.03 秒，手在下一顆的時刻才空出來：手已經固定（TemotoAI 照修正後的手重解）時
+/// 可以滑過去，不必靠補救；沒開 no_gap 就和以前一樣走不下去。
+#[test]
+fn a_fixed_hand_slides_on_the_moment_it_is_free() {
+    let c = SolverConfig::v3();
+    let chart = parse_chart("(125){4}5h[4:3],{64}8,1,2,3,{4},,E", 0.)
+        .unwrap()
+        .chart;
+    let hand = |n: &Note| if n.button == 5 { Hand::L } else { Hand::R };
+    let mut rules = HandRules {
+        contact: chart
+            .notes
+            .iter()
+            .map(|n| (n.id.clone(), hand(n)))
+            .collect(),
+        rescue: Some(vec![]),
+        ..HandRules::default()
+    };
+    assert!(solve_constrained(&chart, &c, &rules).is_err());
+    rules.no_gap = true;
+    let solutions = solve_constrained(&chart, &c, &rules).unwrap();
+    assert!(solutions[0].rescued.is_empty() && solutions[0].skipped.is_empty());
+    assert_eq!(solutions[0].assignments.len(), chart.notes.len());
+}
+/// 平常每 4 秒才留一份 beam，放寬範圍照樣剛好從走不下去的 1 秒前開始；補救過之後留得密一點。
+/// 自己補救過才算到上限的，錯誤代碼要分得出來。
+#[test]
+fn rescue_starts_one_second_back_wherever_the_snapshots_are() {
+    let chart = parse_chart("(120){4}1,E", 0.).unwrap().chart;
+    let beam = [initial()];
+    let times = |r: &Rescue| r.snapshots.iter().map(|s| s.time).collect::<Vec<_>>();
+    let mut rescue = Rescue::new(RESCUE_LEVELS.len(), vec![]);
+    for i in 0..=40 {
+        let time = 0.25 * f64::from(i);
+        assert_eq!(rescue.enter(time), None);
+        rescue.remember(time, i as usize, &beam, None, 0);
+    }
+    assert_eq!(times(&rescue), [0.0, 4.0, 8.0]);
+    assert_eq!(rescue.limit_code(), "search_limit");
+    assert_eq!(rescue.rewind(10.0, &chart).unwrap().cursor, 32);
+    let span = &rescue.spans[0];
+    assert_eq!((span.from, span.to, span.level), (9.0, 10.5, 0));
+    assert_eq!(rescue.limit_code(), RESCUE_LIMIT);
+    for i in 32..=40 {
+        let time = 0.25 * f64::from(i);
+        assert_eq!(rescue.enter(time).is_some(), time >= 9.0);
+        rescue.remember(time, i as usize, &beam, None, 0);
+    }
+    assert_eq!(times(&rescue), [0.0, 4.0, 8.0, 8.5, 9.0, 9.5, 10.0]);
+    // 只用指定範圍的（TemotoAI 重解）沒有自己補救
+    assert_eq!(Rescue::new(0, rescue.spans).limit_code(), "search_limit");
 }

@@ -1633,11 +1633,20 @@ pub fn solve_with_outlook(
         let Some(top) = base.first() else {
             return Ok((base, None));
         };
-        let skip = top.skipped.clone();
+        // 基座略過的音符照樣略過；基座放寬接法才走得通的地方，照修正後的手重解時也放寬。
+        let given = Given {
+            skip: top.skipped.clone(),
+            rescue: top.rescued.clone(),
+        };
         let input = features(chart, Some(top));
         let runs = model.runs(&input);
-        let constraints = model_constraints(chart, model, top, &input, &average(&runs));
-        let mut solved = resolve(chart, c, model, constraints.clone(), &skip);
+        let mut constraints = model_constraints(chart, model, top, &input, &average(&runs));
+        // 跟著別條一起畫的 Slide 沒有自己的手，由帶頭的那條決定
+        let led = solver::led_slides(chart, c);
+        constraints.retain(|k| !k.track || !led.contains(&k.note_id));
+        // 做不到的修正要拿掉再試，兩段加起來常要重解好幾十次
+        let mut retrying = solver::Retrying::new(chart, c);
+        let mut solved = resolve(&mut retrying, model, constraints.clone(), &given);
         let mut undone = None;
         let mut outlook = None;
         if let Some(shape) = &model.shape {
@@ -1656,7 +1665,7 @@ pub fn solve_with_outlook(
             let changes = shape.changes(&picture, &scores);
             if !changes.is_empty() {
                 let constraints = switch_hands(chart, constraints, &picture, &changes);
-                match resolve(chart, c, model, constraints, &skip) {
+                match resolve(&mut retrying, model, constraints, &given) {
                     Some(again) => solved = Some(again),
                     None => undone = Some(changes.len()),
                 }
@@ -1696,7 +1705,7 @@ pub fn solve_with_outlook(
                     format!("{head}：看完整首後想再改的 {n} 個手順動作上做不到，沒有套用。"),
                 );
             }
-            s.warnings.extend(solver::partial_warning(&skip));
+            s.warnings.extend(solver::partial_warning(&given.skip));
         }
         Ok((solutions, outlook))
     };
@@ -1799,13 +1808,20 @@ struct Resolved {
     constraints: Vec<Constraint>,
 }
 
+/// 基座解這份譜面時的結果，照修正後的手重解時沿用。
+struct Given {
+    /// 走不下去而略過的音符部分。
+    skip: Vec<SkippedPart>,
+    /// 放寬接法才走得通的時間範圍（見 solver::HandRules::rescue）。
+    rescue: Vec<RescueSpan>,
+}
+
 /// 照限制重新求解，走不下去就在卡住的時刻附近拿掉限制再試；都不行回傳 None。
 fn resolve(
-    chart: &Chart,
-    c: &SolverConfig,
+    retrying: &mut solver::Retrying,
     model: &TemotoModel,
     mut constraints: Vec<Constraint>,
-    skip: &[SkippedPart],
+    given: &Given,
 ) -> Option<Resolved> {
     let mut last_fail: Option<f64> = None;
     let mut strikes = 0;
@@ -1816,8 +1832,10 @@ fn resolve(
     };
     for _ in 0..=max_relax {
         let mut rules = build_rules(&constraints);
-        rules.skip = skip.to_vec();
-        match solver::solve_constrained(chart, c, &rules) {
+        rules.skip = given.skip.clone();
+        rules.rescue = Some(given.rescue.clone());
+        rules.no_gap = true;
+        match retrying.solve(&rules) {
             Ok(solutions) => {
                 return Some(Resolved {
                     solutions,

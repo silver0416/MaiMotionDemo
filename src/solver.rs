@@ -1,7 +1,9 @@
 mod glide;
+mod resume;
 mod tracking;
 mod v2;
 mod v3;
+pub(crate) use resume::Retrying;
 #[doc(hidden)]
 pub use v3::phrases::{
     auto_group_keys, motion_group_keys, phrase_shapes, set_templates, with_groups,
@@ -104,7 +106,9 @@ const MEET_TOLERANCE: f64 = 1e-6;
 const CARRY_TOLERANCE: f64 = 0.05;
 const MAX_EXPANSIONS: u64 = 120_000_000;
 const MAX_GROUP_STATES: usize = 500_000;
-const BUDGET: Duration = Duration::from_secs(20);
+/// 一輪搜尋最多算多久。算的是實際經過的時間，電腦忙的時候會慢好幾倍：最慢的一般譜面空閒時一輪
+/// 11～17 秒，忙的時候要 37 秒，所以留到 60 秒（2026-12-27 使用者決定，原本是 20 秒）。
+const BUDGET: Duration = Duration::from_secs(60);
 /// 大量同時 Touch 無法靠兩個固定掌面覆蓋時，允許雙手在判定前貼著面板掃過。
 /// 這是 Demo 的可玩性近似；0.18 秒不是官方判定窗。
 const TOUCH_SWEEP_SECONDS: f64 = 0.18;
@@ -144,6 +148,17 @@ const RESUME_MAX_SPEED: f64 = 12.0;
 const FORK_WINDOW: f64 = 4.0;
 const MAX_FORKS: usize = 64;
 const MAX_BACKTRACKS: usize = 32;
+/// 補救（見 Rescue）的每一級：從走不下去的時刻往前退幾秒、搜尋寬度放大幾倍。
+const RESCUE_LEVELS: [(f64, usize); 2] = [(1.0, 1), (3.0, 4)];
+/// 補救的範圍延伸到走不下去的時刻之後這麼多秒：一串刷鍵不必每一步都退回去重走。
+const RESCUE_AHEAD: f64 = 0.5;
+/// 每隔這麼多秒留一份 beam 給補救退回去用，最多往前留這麼多秒。複製 beam 不便宜，所以平常隔得
+/// 很開，補救過的譜面才留得密一點；退回去之後先照平常的接法走到放寬範圍的開頭，留幾份結果都一樣。
+const RESCUE_STEP: f64 = 4.0;
+const RESCUE_STEP_AGAIN: f64 = 0.5;
+const RESCUE_KEEP: f64 = 20.0;
+/// 補救過才算到上限（只在這個檔案裡用，見 unrescued）；沒補救就算到上限的是 search_limit。
+const RESCUE_LIMIT: &str = "rescue_limit";
 
 /// 不可變的單向串列。Beam Search 每展開一步就要複製一份狀態；用結構共享把
 /// 複製成本壓到 O(1)，整體搜尋才會隨音符數線性成長，而不是平方成長。
@@ -301,6 +316,17 @@ struct State {
     single_track: Arc<std::collections::HashSet<String>>,
     used_early_slide: bool,
     used_touch_group: bool,
+    /// 這一組在補救範圍內：照平常的接法走不下去（見 Rescue），放寬到下列接法。
+    /// - 刷鍵每步可以短於一幀；
+    /// - 按著按鍵的手張開，可以同時碰到旁邊的 Touch；
+    /// - 同一刻的 Touch 最後才分配，Slide 接上之後手順路就碰得到；
+    /// - 順路就能碰完的 Slide 不另外派手（HandRoutes::absorbers），慢速 WiFi 可以單手張開；
+    /// - 剪枝時保留每條 Slide 都準時跟著星星的走法。
+    rescue: bool,
+    /// 剛好在同一刻才空出來的手沒有時間移動，但可以照還被佔住的手處理：滑過去、提早放手，或讓
+    /// Touch 晚一點接觸。補救時，以及照 HandRules::no_gap 求解時才開放。
+    no_gap: bool,
+    used_absorb: bool,
     /// 部分解：走不下去時略過、不指派手的音符部分（最新的在前）。
     dropped: Chain<Dropped>,
 }
@@ -415,6 +441,10 @@ fn relieve(
 ) -> Vec<Relief> {
     let arm = &state.arms[idx];
     let mut out = vec![];
+    // 剛好在這一刻才空出來、目標又在別處（見 State::no_gap）。
+    let no_time = state.no_gap
+        && (arm.free - time).abs() <= EPS
+        && target.is_some_and(|target| arm.point.distance(target) > EPS);
     if arm.free <= time + EPS {
         // V3: a hold that already ended may still be left at its earliest legal
         // release, so the hand is not forced into a burst move right at the end.
@@ -457,7 +487,9 @@ fn relieve(
                 }
             }
         }
-        return out;
+        if !no_time {
+            return out;
+        }
     }
     let Some(last) = arm.segments.last().cloned() else {
         return out;
@@ -490,7 +522,8 @@ fn relieve(
             && (last.mode == "tap" || touch_palm)
             && distance > EPS
             && distance <= c.glide_distance
-            && time >= last.start_seconds + JUDGE_FRAME - EPS
+            && (time >= last.start_seconds + JUDGE_FRAME - EPS
+                || state.rescue && time > last.start_seconds + EPS)
             && time - last.start_seconds < c.repetition_seconds - EPS
         {
             let mut next = state.clone();
@@ -514,7 +547,8 @@ fn relieve(
         }
     }
 
-    if last.mode == "hold" {
+    // 剛好在這一刻結束的 Hold，準時的提早放手上面已經列過。
+    if last.mode == "hold" && !(no_time && !late) {
         let held = chart
             .notes
             .iter()
@@ -868,6 +902,10 @@ fn tasks(chart: &Chart, c: &SolverConfig) -> Result<Vec<Task>, Diagnostic> {
         }
         if let Some(path_id) = &n.path_id {
             let path_index = chart.paths.iter().position(|p| &p.id == path_id).unwrap();
+            // 跟著別條一起畫的 Slide 沒有自己的滑行任務，帶頭的接上時一起指派（見 follow_lead）。
+            if chart.paths[path_index].hand_routes.follows.is_some() {
+                continue;
+            }
             let start = n.motion_start.unwrap();
             let end = n.motion_end.unwrap();
             let times = &schedule[i];
@@ -1049,17 +1087,7 @@ fn riding(state: &State, task: &Task, chart: &Chart) -> bool {
 fn carry(state: &State, task: &Task, hand: Hand, lead: usize, chart: &Chart) -> Option<State> {
     let n = &chart.notes[task.note];
     let a = &chart.notes[lead];
-    // 晚接上時手沿壓縮過的時程走，不在星星上；張開覆蓋兩條時走的是兩顆星星的中點。
-    let on_star = state
-        .engaged
-        .get(&lead)
-        .is_some_and(|pickup| (pickup - a.motion_start.unwrap()).abs() < EPS);
-    if state.owners.get(&lead) != Some(&hand)
-        || !on_star
-        || state.finished.contains(&lead)
-        || state.bundled.contains_key(&lead)
-        || state.bundle_lead.contains_key(&lead)
-    {
+    if !on_star(state, hand, lead, chart) {
         return None;
     }
     let start = n.motion_start?;
@@ -1085,6 +1113,92 @@ fn carry(state: &State, task: &Task, hand: Hand, lead: usize, chart: &Chart) -> 
         end_seconds: until,
     });
     Some(next)
+}
+
+/// 這隻手是不是正準時追著 lead 的星星。晚接上時手沿壓縮過的時程走，不在星星上；
+/// 張開覆蓋兩條時走的是兩顆星星的中點。
+fn on_star(state: &State, hand: Hand, lead: usize, chart: &Chart) -> bool {
+    state.owners.get(&lead) == Some(&hand)
+        && state
+            .engaged
+            .get(&lead)
+            .is_some_and(|pickup| (pickup - chart.notes[lead].motion_start.unwrap()).abs() < EPS)
+        && !state.finished.contains(&lead)
+        && !state.bundled.contains_key(&lead)
+        && !state.bundle_lead.contains_key(&lead)
+}
+
+/// 補救：這隻手從頭準時追著 lead，順著畫就會把這條整條畫完（見 HandRoutes::absorbers）。
+/// 這條從此不再需要手，追著 lead 的手要畫到 until。中途接手的不算：真人是一筆畫到底。
+fn absorb(
+    state: &State,
+    task: &Task,
+    hand: Hand,
+    (lead, until): (usize, f64),
+    chart: &Chart,
+) -> Option<State> {
+    if !on_star(state, hand, lead, chart)
+        || state.last_handover.contains_key(&lead)
+        || task.start >= until - EPS
+    {
+        return None;
+    }
+    let n = &chart.notes[task.note];
+    let mut next = state.clone();
+    next.pending -= next.deposit.remove(&task.note).unwrap_or(0.0);
+    next.finished.insert(task.note);
+    let lock = next.committed.entry(lead).or_insert(until);
+    *lock = lock.max(until);
+    next.used_absorb = true;
+    next.assignments = next.assignments.push(Assignment {
+        note_id: n.id.clone(),
+        part: "slide".into(),
+        hand,
+        start_seconds: n.motion_start?,
+        end_seconds: n.motion_end?.min(chart.notes[lead].motion_end?),
+    });
+    Some(next)
+}
+
+/// 跟著這條一起畫的 Slide（HandRoutes::followers）在它接上的那一刻一起指派。重複的 WiFi 兩手
+/// 都照樣記一筆；一把同時出發的 Slide 由同一隻手畫到其中最後一條結束，之前不放開、不換手。
+fn follow_lead(before: &State, after: &mut State, lead: usize, followers: &[usize], chart: &Chart) {
+    if followers.is_empty()
+        || before.engaged.contains_key(&lead)
+        || !after.engaged.contains_key(&lead)
+    {
+        return;
+    }
+    let id = &chart.notes[lead].id;
+    let mut hands: Vec<(Hand, f64)> = vec![];
+    let mut cursor = after.assignments.head.as_ref();
+    for _ in before.assignments.len..after.assignments.len {
+        let Some(link) = cursor else {
+            break;
+        };
+        let a = &link.value;
+        if &a.note_id == id && a.part == "slide" && !hands.iter().any(|(h, _)| *h == a.hand) {
+            hands.push((a.hand, a.start_seconds));
+        }
+        cursor = link.prev.head.as_ref();
+    }
+    let ends = |note: &usize| chart.notes[*note].motion_end.unwrap();
+    for &(hand, start) in hands.iter().rev() {
+        for note in followers {
+            after.assignments = after.assignments.push(Assignment {
+                note_id: chart.notes[*note].id.clone(),
+                part: "slide".into(),
+                hand,
+                start_seconds: start,
+                end_seconds: ends(note),
+            });
+        }
+    }
+    if !after.wifi_pairs.contains_key(&lead) {
+        let until = followers.iter().map(ends).fold(f64::NEG_INFINITY, f64::max);
+        let lock = after.committed.entry(lead).or_insert(until);
+        *lock = lock.max(until);
+    }
 }
 
 /// 兩手在同一點碰頭時，原地互換各自要追的 Slide。兩手位置相同，交換之後軌跡仍然連續，
@@ -1154,9 +1268,28 @@ fn swap_at(state: &State, time: f64, chart: &Chart, c: &SolverConfig) -> Option<
     Some(next)
 }
 
-/// 指派單一任務。除了原本的時序，手被上一組佔住時再加入判定規則允許的空手方式。
+/// 指派單一任務；跟著這條 Slide 一起畫的其他 Slide 也一起指派。
 /// late=true 只回傳 Touch 在判定區間內晚接觸的指派。
 fn assign(
+    state: &State,
+    task: &Task,
+    hand: Hand,
+    chart: &Chart,
+    c: &SolverConfig,
+    late: bool,
+) -> Vec<State> {
+    let mut out = assign_task(state, task, hand, chart, c, late);
+    if task.mode == "slide" {
+        let followers = &chart.paths[task.path].hand_routes.followers;
+        for next in &mut out {
+            follow_lead(state, next, task.note, followers, chart);
+        }
+    }
+    out
+}
+
+/// assign 的本體。除了原本的時序，手被上一組佔住時再加入判定規則允許的空手方式。
+fn assign_task(
     state: &State,
     task: &Task,
     hand: Hand,
@@ -1198,6 +1331,11 @@ fn assign(
         let reliefs = relieve(state, idx, hand, task.start, None, false, false, chart, c);
         for &lead in &chart.paths[task.path].hand_routes.carriers {
             out.extend(carry(state, task, hand, lead, chart));
+        }
+        if state.rescue {
+            for &lead in &chart.paths[task.path].hand_routes.absorbers {
+                out.extend(absorb(state, task, hand, lead, chart));
+            }
         }
         // 同時出發的另一條 Slide 可由這隻手張開一起覆蓋。
         for (partner, _) in &chart.paths[task.path].hand_routes.bundles {
@@ -1429,6 +1567,12 @@ fn assign_wifi_routes(
     let routes = &chart.paths[task.path].hand_routes;
     let nominal_end = note.motion_end.unwrap();
     let other = if paired == Hand::L { Hand::R } else { Hand::L };
+    // 前段放慢的單手路線只在補救、標註指定單手，或已經這樣畫下去時用。
+    let slow = (state.rescue
+        || state.single_track.contains(&note.id)
+        || state.wifi_pairs.get(&task.note) == Some(&2))
+    .then_some(routes.wifi_all_slow.as_ref())
+    .flatten();
     let mut out = vec![];
     for side in 0..3 {
         if state.wifi_pairs.get(&task.note).is_some_and(|s| *s != side) {
@@ -1447,7 +1591,7 @@ fn assign_wifi_routes(
                 _ => continue,
             }
         } else {
-            match &routes.wifi_all {
+            match routes.wifi_all.as_ref().or(slow) {
                 Some(all) => vec![(paired, all)],
                 None => continue,
             }
@@ -1496,13 +1640,18 @@ fn other_hand_needed(chart: &Chart, note: usize, start: f64) -> bool {
     let wifi = &chart.notes[note];
     let end = wifi.motion_end.unwrap();
     let during = |t: f64| t > start - EPS && t < end - EPS;
+    let twins = chart
+        .paths
+        .iter()
+        .find(|p| Some(&p.id) == wifi.path_id.as_ref())
+        .map_or(&[][..], |p| &p.hand_routes.followers);
     chart.notes.iter().enumerate().any(|(i, other)| {
         let at_start_button = other.touch_area.is_none()
             && other.button == wifi.button
             && (other.time_seconds - start).abs() < EPS;
         i != note
             && ((other.has_head && during(other.time_seconds) && !at_start_button)
-                || other.motion_start.is_some_and(during))
+                || other.motion_start.is_some_and(during) && !twins.contains(&i))
     })
 }
 
@@ -1837,7 +1986,9 @@ fn assign_palm(
     else {
         return vec![];
     };
-    if arm.free <= time + EPS {
+    // 剛好在這一刻才空出來、掌心又在別處（見 State::no_gap）。
+    let no_time = state.no_gap && time - arm.free <= EPS && arm.point.distance(center) > EPS;
+    if arm.free <= time + EPS && !no_time {
         if late {
             return vec![];
         }
@@ -2402,6 +2553,18 @@ fn brush_touch(
             consider(&samples, true, Some(slide));
         }
     }
+    // 補救：手在同一刻按著旁邊的按鍵或 Touch，張開就碰得到。
+    if state.rescue && !tap {
+        if let Some(last) = state.arms[hand.index()].segments.last() {
+            let distance = last.samples[0].point().distance(target);
+            if matches!(last.mode.as_str(), "tap" | "hold")
+                && (last.start_seconds - task.start).abs() <= EPS
+                && distance <= c.palm_radius + EPS
+            {
+                best = Some((distance, task.start, None));
+            }
+        }
+    }
     let (_, time, ahead) = best?;
     let mut next = state.clone();
     if let Some(slide) = ahead {
@@ -2592,7 +2755,7 @@ fn dropped_at(state: &State, note: usize, time: f64) -> bool {
 /// 部分解：略過這個任務的音符部分。接觸就是不指派；Slide 當成已完成、放開手（同提早離手），
 /// 之後的 checkpoint 不再需要手。帶著別條一起畫（重疊星星、張開覆蓋）的 Slide 放掉時，
 /// 被帶著的那條也沒有手畫，一起略過。
-fn drop_part(state: &State, task: &Task, time: f64) -> State {
+fn drop_part(state: &State, task: &Task, time: f64, followers: &[usize]) -> State {
     let mut s = state.clone();
     let slide = task.mode == "slide";
     let mut notes = vec![task.note];
@@ -2604,6 +2767,7 @@ fn drop_part(state: &State, task: &Task, time: f64) -> State {
                 .map(|(note, _)| *note),
         );
         notes.extend(s.bundle_lead.get(&task.note).copied());
+        notes.extend(followers);
     }
     for note in notes {
         if slide {
@@ -3325,6 +3489,13 @@ pub struct HandRules {
     /// 不求解的音符部分（模型部分解略過的，見 solve_partial）：沒有任務、不指派手，
     /// 結果的 skipped 照列。
     pub skip: Vec<SkippedPart>,
+    /// 走不下去時的補救（見 Rescue）：None 是哪裡走不下去就補救哪裡；有值時只在這些時間範圍內
+    /// 用放寬的接法，其他地方走不下去照樣回報。Temoto 照修正後的手重解時用基座補救過的範圍：
+    /// 修正造成的走不下去要拿掉修正，不是放寬接法。
+    pub rescue: Option<Vec<RescueSpan>>,
+    /// 剛好在同一刻才空出來的手，平常也可以滑過去、提早放手或讓 Touch 晚一點接觸（見 State::no_gap）。
+    /// Temoto 照修正後的手重解時用：手已經固定，不會多展開，該一隻手刷過去的修正才不會被當成做不到。
+    pub no_gap: bool,
 }
 
 /// 標註的換手時刻與模型 checkpoint 對不齊，前後這段時間內兩手都算符合。
@@ -3392,9 +3563,216 @@ impl HandRules {
     }
 }
 
+/// 同樣的限制，但哪裡走不下去都不補救。補救成功以後還要把後面走完，也可能因此算到上限；這時改用
+/// 不補救的方式重解，原本解得出來（或有部分解）的譜面才不會反而變成沒有結果。
+fn unrescued(rules: Option<&HandRules>) -> HandRules {
+    HandRules {
+        rescue: Some(vec![]),
+        ..rules
+            .cloned()
+            .unwrap_or_else(|| HandRules::skipping(vec![]))
+    }
+}
+
+/// V3 的補救：某一組兩手怎麼分都走不下去時，真正的原因常在更早的地方（該一筆畫完的 Slide 被
+/// 分成兩手、該由同一隻手刷過去的第一顆給了另一隻手）。退回前一小段、放寬接法（State::rescue）
+/// 重走，範圍過了就恢復平常的接法；仍走不下去就退得更前面、把搜尋寬度放大（RESCUE_LEVELS）。
+/// 平常走得通的地方不受影響。
+struct Rescue {
+    /// 可以試到第幾級；0 是不自己退回去補救，只用指定的範圍。
+    levels: usize,
+    /// 放寬接法的時間範圍。範圍內又走不下去算同一處，升一級再試。
+    spans: Vec<RescueSpan>,
+    snapshots: Vec<Snapshot>,
+    /// 已經用掉的計算時間：平常走的，以及補救的（放寬範圍內的，加上退回去而作廢的）。補救另有
+    /// 一份 BUDGET，用完才算到平常的那一份，補救一處不會害整首算到上限。
+    normal: Duration,
+    extra: Duration,
+    /// 目前這一組開始的時刻，以及它在不在放寬範圍內。
+    since: Instant,
+    rescuing: bool,
+}
+
+/// 某一組開始時的搜尋狀態，補救時從這裡重走。
+struct Snapshot {
+    time: f64,
+    cursor: usize,
+    beam: Vec<State>,
+    /// 略過模式當時擱著的標記。
+    skip: Option<Skipping>,
+    expansions: u64,
+    normal: Duration,
+}
+
+impl Rescue {
+    fn new(levels: usize, spans: Vec<RescueSpan>) -> Self {
+        Self {
+            levels,
+            spans,
+            snapshots: vec![],
+            normal: Duration::ZERO,
+            extra: Duration::ZERO,
+            since: Instant::now(),
+            rescuing: false,
+        }
+    }
+
+    /// 把上次記帳到現在的時間記下來。
+    fn settle(&mut self) {
+        let elapsed = self.since.elapsed();
+        self.since += elapsed;
+        if self.rescuing && self.extra < BUDGET {
+            self.extra += elapsed;
+        } else {
+            self.normal += elapsed;
+        }
+    }
+
+    /// 開始走 time 這一組。在放寬範圍內時回傳搜尋寬度的倍數，否則是 None。
+    fn enter(&mut self, time: f64) -> Option<usize> {
+        self.settle();
+        let width = self
+            .spans
+            .iter()
+            .filter(|s| time >= s.from - EPS && time <= s.to + EPS)
+            .map(|s| RESCUE_LEVELS[s.level].1)
+            .max();
+        self.rescuing = width.is_some();
+        width
+    }
+
+    /// 算到上限時的錯誤代碼：自己補救過的另外標出來（見 unrescued）。
+    fn limit_code(&self) -> &'static str {
+        if self.levels > 0 && !self.spans.is_empty() {
+            RESCUE_LIMIT
+        } else {
+            "search_limit"
+        }
+    }
+
+    /// 計算時間到上限了。
+    fn out_of_time(&self) -> bool {
+        let spare = if self.rescuing {
+            BUDGET.saturating_sub(self.extra)
+        } else {
+            Duration::ZERO
+        };
+        self.normal + self.since.elapsed() > BUDGET + spare
+    }
+
+    fn remember(
+        &mut self,
+        time: f64,
+        cursor: usize,
+        beam: &[State],
+        skip: Option<&Skipping>,
+        expansions: u64,
+    ) {
+        let step = if self.spans.is_empty() {
+            RESCUE_STEP
+        } else {
+            RESCUE_STEP_AGAIN
+        };
+        let recent = |s: &Snapshot| time - s.time < step - EPS;
+        if self.levels == 0 || self.snapshots.last().is_some_and(recent) {
+            return;
+        }
+        self.snapshots.push(Snapshot {
+            time,
+            cursor,
+            beam: beam.to_vec(),
+            skip: skip.cloned(),
+            expansions,
+            normal: self.normal,
+        });
+        let old = self
+            .snapshots
+            .partition_point(|s| s.time <= time - RESCUE_KEEP + EPS);
+        self.snapshots.drain(..old.saturating_sub(1));
+    }
+
+    /// 之後的搜尋改從 time 這一組的另一條岔路接下去：更晚的都不算數。
+    fn forget_after(&mut self, time: f64) {
+        self.snapshots.retain(|s| s.time <= time + EPS);
+    }
+
+    /// 在 time 走不下去：決定退回哪一份。進行中的 Slide 一律退到它出發之前；它的星星接著別條的
+    /// 星星走（HandRoutes::carriers）時，退到整串最早的那一條出發之前，一隻手才能從頭畫到尾。
+    /// 第二級連進行中的 Hold 也退到按下之前，讓另一隻手有機會去按。
+    /// 試完每一級仍走不下去、或重走花的時間到上限時回傳 None。每退回一次，不是多涵蓋一段時間
+    /// 就是把同一處升一級，所以次數一定有限。
+    fn rewind(&mut self, time: f64, chart: &Chart) -> Option<&Snapshot> {
+        self.settle();
+        let inside = |s: &RescueSpan| time >= s.from - EPS && time <= s.to + EPS;
+        let level = self
+            .spans
+            .iter()
+            .filter(|s| inside(s))
+            .map(|s| s.level + 1)
+            .max()
+            .unwrap_or(0);
+        if level >= self.levels {
+            return None;
+        }
+        let mut from = time - RESCUE_LEVELS[level].0;
+        let running = |start: f64, end: f64| start < time - EPS && end > time - EPS;
+        let mut chain: Vec<usize> = vec![];
+        for (i, n) in chart.notes.iter().enumerate() {
+            match (n.motion_start, n.motion_end) {
+                (Some(start), Some(end)) if running(start, end) => chain.push(i),
+                (None, _) if level > 0 && running(n.time_seconds, n.end_seconds) => {
+                    from = from.min(n.time_seconds - JUDGE_FRAME);
+                }
+                _ => {}
+            }
+        }
+        let mut k = 0;
+        while k < chain.len() {
+            let n = &chart.notes[chain[k]];
+            from = from.min(n.motion_start.unwrap() - JUDGE_FRAME);
+            let path = chart
+                .paths
+                .iter()
+                .find(|p| Some(&p.id) == n.path_id.as_ref());
+            for lead in path.map_or(&[][..], |p| &p.hand_routes.carriers) {
+                if !chain.contains(lead) {
+                    chain.push(*lead);
+                }
+            }
+            k += 1;
+        }
+        let index = self
+            .snapshots
+            .partition_point(|s| s.time <= from + EPS)
+            .saturating_sub(1);
+        let snapshot = self.snapshots.get(index)?;
+        let extra = self.extra + self.normal.saturating_sub(snapshot.normal);
+        if extra > BUDGET {
+            return None;
+        }
+        let mut span = RescueSpan {
+            from: from.max(snapshot.time),
+            to: time + RESCUE_AHEAD,
+            level,
+        };
+        self.spans.retain(|s| {
+            if inside(s) {
+                span.from = span.from.min(s.from);
+                span.to = span.to.max(s.to);
+            }
+            !inside(s)
+        });
+        self.spans.push(span);
+        self.normal = snapshot.normal;
+        self.extra = extra;
+        self.snapshots.truncate(index + 1);
+        self.snapshots.last()
+    }
+}
+
 /// 照標註略過模式（solve_constrained_skipping）：某一組只剩違反標註的展開時，擱著違反最少、
 /// 目前最好的那一個所違反的標記，從這一組起照模型的手接下去。
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Skipping {
     /// 擱著的標記（音符 id）。
     aside: BTreeSet<String>,
@@ -3539,7 +3917,7 @@ pub fn solve_constrained_skipping(
     } else {
         chart
     };
-    let run = |config: &SolverConfig| {
+    let run_with = |config: &SolverConfig, rules: &HandRules| {
         let mut skip = Skipping::default();
         let result = solve_with(
             chart,
@@ -3547,11 +3925,15 @@ pub fn solve_constrained_skipping(
             true,
             Leave::Anywhere,
             None,
-            Some(&rules),
+            Some(rules),
             Some(&mut skip),
             false,
         );
         (result, skip.skipped)
+    };
+    let run = |config: &SolverConfig| match run_with(config, &rules) {
+        (Err(e), _) if e.code == RESCUE_LIMIT => run_with(config, &unrescued(Some(&rules))),
+        other => other,
     };
     let (mut result, mut skipped) = run(&last);
     // 手掌半徑同 solve_traced：平常的大小走不下去時，才改用備用半徑。
@@ -3600,7 +3982,7 @@ pub const MODEL_SKIPPED_MESSAGE: &str =
 /// 從頭解：走不下去的那一組從原本的 beam 重來，允許略過音符，先只略過新的接觸，再含還沒接上
 /// 的 Slide，最後才放掉進行中的 Slide，略過數由少到多，留略過最少的狀態接下去。第二遍把找到
 /// 的部分當成不存在，照平常的放寬鏈重解，其餘部分和完整譜面一樣從最嚴格的設定開始；第二遍
-/// 仍走不下去時，改用第一遍的結果（拿掉略過部分已有的指派）。
+/// 仍走不下去或算到上限時，改用第一遍的結果（拿掉略過部分已有的指派）。
 pub fn solve_partial(chart: &Chart, c: &SolverConfig) -> Result<Vec<Solution>, Diagnostic> {
     let error = match solve(chart, c) {
         Err(e) if e.code == "no_solution" => e,
@@ -3624,7 +4006,8 @@ pub fn solve_partial(chart: &Chart, c: &SolverConfig) -> Result<Vec<Solution>, D
     }
     let mut solutions = match solve_traced(chart, c, None, Some(&HandRules::skipping(skipped.clone()))) {
         Ok(solutions) => solutions,
-        Err(e) if e.code == "no_solution" => found
+        // 第一遍已經有完整的結果，第二遍算到上限也不必整首放棄
+        Err(e) if matches!(e.code.as_str(), "no_solution" | "search_limit") => found
             .into_iter()
             .map(|mut solution| {
                 without_skipped(&mut solution);
@@ -3643,7 +4026,8 @@ pub fn solve_partial(chart: &Chart, c: &SolverConfig) -> Result<Vec<Solution>, D
     Ok(solutions)
 }
 
-/// 部分解的第一遍：放寬鏈最後一輪的設定，整組走不下去時略過音符接下去。
+/// 部分解的第一遍：放寬鏈最後一輪的設定，整組走不下去時略過音符接下去。補救會把搜尋帶到別條路上，
+/// 後面反而可能略過更多，也可能因此算到上限：補救過卻還有略過時，和不補救的比，取略過較少的。
 fn discover(
     chart: &Chart,
     c: &SolverConfig,
@@ -3661,7 +4045,21 @@ fn discover(
     } else {
         chart
     };
-    solve_with(chart, &last, true, Leave::Anywhere, None, None, None, true)
+    let run = |rules| solve_with(chart, &last, true, Leave::Anywhere, None, rules, None, true);
+    let count = |found: &[Solution]| found.first().map_or(usize::MAX, |s| s.skipped.len());
+    let found = run(None);
+    let compare = match &found {
+        Ok(all) => count(all) > 0 && all.first().is_some_and(|s| !s.rescued.is_empty()),
+        Err(e) => e.code == RESCUE_LIMIT,
+    };
+    if !compare {
+        return found;
+    }
+    match (found, run(Some(&unrescued(None)))) {
+        (Ok(rescued), Ok(plain)) if count(&plain) < count(&rescued) => Ok(plain),
+        (Err(_), plain) => plain,
+        (rescued, _) => rescued,
+    }
 }
 
 /// 拿掉略過部分已有的指派與交接（第一遍中途放掉的 Slide 前半段）。
@@ -3695,6 +4093,24 @@ fn skipped_spots(skipped: &[SkippedPart]) -> Vec<(f64, Vec<String>)> {
         }
     }
     out
+}
+
+/// 跟著別條一起畫、不必自己派手的 Slide（音符 id），見 tracking::following。
+pub(crate) fn led_slides(chart: &Chart, c: &SolverConfig) -> BTreeSet<String> {
+    if !c.is_v3() {
+        return BTreeSet::new();
+    }
+    let tracking = tracking::tracking_chart(chart, c);
+    let led = |id: &String| {
+        let path = tracking.paths.iter().find(|p| &p.id == id);
+        path.is_some_and(|p| p.hand_routes.follows.is_some())
+    };
+    chart
+        .notes
+        .iter()
+        .filter(|n| n.path_id.as_ref().is_some_and(led))
+        .map(|n| n.id.clone())
+        .collect()
 }
 
 /// 部分解的提醒：有幾處走不下去、先略過。完整的方案沒有。
@@ -3738,12 +4154,27 @@ thread_local! {
     static CANONICAL_ORDER: Cell<bool> = const { Cell::new(false) };
 }
 
+/// 照放寬鏈求解；補救過才算到上限時，改用不補救的方式重來（見 unrescued）。
+fn solve_traced(
+    chart: &Chart,
+    c: &SolverConfig,
+    mut trace: Option<&mut Vec<String>>,
+    rules: Option<&HandRules>,
+) -> Result<Vec<Solution>, Diagnostic> {
+    match solve_in_order(chart, c, trace.as_deref_mut(), rules) {
+        Err(e) if e.code == RESCUE_LIMIT => {
+            solve_in_order(chart, c, trace, Some(&unrescued(rules)))
+        }
+        other => other,
+    }
+}
+
 /// 平常同一刻的任務照精確時間的順序展開（權重是在這個順序下校準的）。差在 EPS 內的時間
 /// 也會被浮點誤差排反：同鍵的「拍星星頭」排到「Slide 開始滑」前面時，同一隻手順帶碰頭的接法
 /// 展不出來，這一組只剩另一手橫跨過去的接法，幾毫秒後的下一組就可能沒有手可接
 /// （Åntinomiε 2:18）。所以整首走不下去時，改成每一組都照標準順序重解一次。
 /// 全部都照標準順序的版本 2026-11-25 評測過：測試集持平、開發集略差，所以只當退路。
-fn solve_traced(
+fn solve_in_order(
     chart: &Chart,
     c: &SolverConfig,
     mut trace: Option<&mut Vec<String>>,
@@ -4021,7 +4452,7 @@ fn solve_nearby(
             Err(e) if matches!(e.code.as_str(), "no_solution" | "annotation_infeasible") => {
                 at = e.time_seconds;
             }
-            Err(e) if e.code == "search_limit" => return Ok(None),
+            Err(e) if matches!(e.code.as_str(), "search_limit" | RESCUE_LIMIT) => return Ok(None),
             Err(e) => return Err(e),
         }
     }
@@ -4042,6 +4473,22 @@ fn solve_with(
     // 部分解的第一遍（solve_partial）：整組走不下去時略過音符接下去。
     drop: bool,
 ) -> Result<Vec<Solution>, Diagnostic> {
+    let given_spans = rules.and_then(|r| r.rescue.clone());
+    // 退得最前面的那一級很花時間，只在準時接觸優先的輪次試；其餘輪次本來就是退路，
+    // 部分解走不下去也還能略過音符。
+    let fallback = drop || relaxed || CANONICAL_ORDER.with(Cell::get);
+    let levels = match given_spans {
+        None if c.is_v3() && fallback => 1,
+        None if c.is_v3() => RESCUE_LEVELS.len(),
+        _ => 0,
+    };
+    // 只換手部限制重解時接著上一次走過的路。會退回去補救、擱置標記或略過音符的不沿用。
+    let mut walk = match rules {
+        Some(rules) if levels == 0 && skip.is_none() && trace.is_none() && !drop => {
+            resume::begin(chart, c, relaxed, leave, rules)?
+        }
+        _ => None,
+    };
     let start = chart
         .notes
         .iter()
@@ -4119,16 +4566,25 @@ fn solve_with(
         single_track: Arc::new(
             rules
                 .map(|r| {
-                    r.track
-                        .iter()
-                        .filter(|(_, schedule)| !schedule.is_empty())
-                        .map(|(id, _)| id.clone())
-                        .collect()
+                    let single = |n: &&Note| r.track.get(&n.id).is_some_and(|s| !s.is_empty());
+                    // 標在跟著別條畫的 Slide 上，等於標在帶頭的那條上
+                    let drawn = |n: &Note| {
+                        let path = chart
+                            .paths
+                            .iter()
+                            .find(|p| Some(&p.id) == n.path_id.as_ref());
+                        let lead = path.and_then(|p| p.hand_routes.follows);
+                        lead.map_or(&n.id, |i| &chart.notes[i].id).clone()
+                    };
+                    chart.notes.iter().filter(single).map(drawn).collect()
                 })
                 .unwrap_or_default(),
         ),
         used_early_slide: false,
         used_touch_group: false,
+        rescue: false,
+        no_gap: false,
+        used_absorb: false,
         dropped: Chain::default(),
     }];
     if let Some(context) = &v2_context {
@@ -4158,7 +4614,6 @@ fn solve_with(
         .map(|(_, n)| n.time_seconds)
         .collect();
     onsets.sort_by(f64::total_cmp);
-    let clock = Instant::now();
     let mut expansions: u64 = 0;
     let no_aside = BTreeSet::new();
     // 略過模式的退路：最近幾組照標註走得下去時，同一組只違反標註的展開（本來就要丟掉，直接
@@ -4168,9 +4623,28 @@ fn solve_with(
     let mut backtracks = 0usize;
     // 正在退回的那一處走不下去的時刻，與退回前已有的擱置數。
     let mut stuck: Option<(f64, usize)> = None;
+    let mut rescue = Rescue::new(levels, given_spans.unwrap_or_default());
+    let no_gap = c.is_v3() && rules.is_some_and(|r| r.no_gap);
     let mut cursor = 0;
+    if let Some(mark) = walk.as_ref().and_then(|w| w.mark()) {
+        let mut saved = mark.beam.clone();
+        for state in &mut saved {
+            state.forced_handovers = beam[0].forced_handovers.clone();
+            state.single_track = beam[0].single_track.clone();
+        }
+        beam = saved;
+        cursor = mark.cursor;
+        expansions = mark.expansions;
+    }
     'groups: while cursor < tasks.len() {
         let time = tasks[cursor].start;
+        let wider = rescue.enter(time);
+        rescue.remember(time, cursor, &beam, skip.as_deref(), expansions);
+        if let Some(walk) = &mut walk {
+            walk.remember(time, cursor, &beam, expansions);
+        }
+        let rescuing = c.is_v3() && wider.is_some();
+        let width = c.beam_width * wider.unwrap_or(1);
         let mut limit = cursor + 1;
         while limit < tasks.len() && (tasks[limit].start - time).abs() < EPS {
             limit += 1;
@@ -4184,6 +4658,8 @@ fn solve_with(
             state.group_origin = origin;
             state.assign_mark = state.assignments.len;
             state.lenient_in_group = false;
+            state.rescue = rescuing;
+            state.no_gap = rescuing || no_gap;
             let live =
                 |note: &usize| chart.notes[*note].motion_end.unwrap_or(f64::INFINITY) >= time - EPS;
             state.owners.retain(|note, _| live(note));
@@ -4251,7 +4727,7 @@ fn solve_with(
                 if let Some(context) = &v3_context {
                     context.plan(&mut beam, time)?;
                 }
-                prune(&mut beam, c, time);
+                prune(&mut beam, c, time, width, chart);
                 cursor = limit;
                 continue;
             }
@@ -4260,6 +4736,9 @@ fn solve_with(
         // 標準順序重來一次。整首照標準順序重解時（見 CANONICAL_ORDER）反過來。順序只是搜尋策略，
         // 不同順序能展開出的接法不完全一樣。
         let canonical = canonical_group(group, chart);
+        if let (Some(walk), Some(_)) = (&mut walk, &canonical) {
+            walk.reorders(time);
+        }
         let (mut retry, mut reordered) = if CANONICAL_ORDER.with(Cell::get) {
             let original = canonical.is_some().then(|| (group.to_vec(), beam.clone()));
             (original, canonical)
@@ -4349,11 +4828,16 @@ fn solve_with(
                     return Err(Diagnostic::plain("cancelled", "分析已取消".into()));
                 }
                 if expansions > MAX_EXPANSIONS
-                    || clock.elapsed() > BUDGET
+                    || rescue.out_of_time()
                     || pending.len() + next.len() > MAX_GROUP_STATES
                 {
+                    // 補救時同一刻的展開太多不算整首失敗：當成這一級也走不下去。
+                    if rescuing && drop_pass.is_none() && !rescue.out_of_time() {
+                        next.clear();
+                        break;
+                    }
                     return Err(group_diagnostic(
-                        "search_limit",
+                        rescue.limit_code(),
                         SEARCH_LIMIT_MESSAGE.into(),
                         time,
                         group,
@@ -4361,8 +4845,12 @@ fn solve_with(
                     ));
                 }
                 // Touch Group 成員最後展開：其他音符先分到手，剩下接不到的 Touch 才交給過半判定。
+                // 補救時所有 Touch 都最後展開：同一刻出發的 Slide 先接上，才知道手順路碰不碰得到。
+                let touch_last =
+                    |j: &usize| state.rescue && chart.notes[group[*j].note].kind == "touch";
                 let next_task = (0..group.len())
-                    .find(|j| remaining[*j] && !in_touch_group[*j])
+                    .find(|j| remaining[*j] && !in_touch_group[*j] && !touch_last(j))
+                    .or_else(|| (0..group.len()).find(|j| remaining[*j] && !in_touch_group[*j]))
                     .or_else(|| remaining.iter().position(|todo| *todo));
                 let Some(i) = next_task else {
                     let Some(mut state) =
@@ -4418,7 +4906,13 @@ fn solve_with(
                         _ => 0,
                     };
                     if level <= tier && drops_at(&state, time) < limit {
-                        pending.push((drop_part(&state, task, time), after.clone(), auto.clone()));
+                        let followers: &[usize] = if task.mode == "slide" {
+                            &chart.paths[task.path].hand_routes.followers
+                        } else {
+                            &[]
+                        };
+                        let dropped = drop_part(&state, task, time, followers);
+                        pending.push((dropped, after.clone(), auto.clone()));
                     }
                 }
                 if let Some(&(progress, bound)) = state.suspended.get(&task.note) {
@@ -4713,11 +5207,15 @@ fn solve_with(
                     return Err(Diagnostic::plain("cancelled", "分析已取消".into()));
                 }
                 if expansions > MAX_EXPANSIONS
-                    || clock.elapsed() > BUDGET
+                    || rescue.out_of_time()
                     || pending.len() + next.len() > MAX_GROUP_STATES
                 {
+                    if rescuing && drop_pass.is_none() && !rescue.out_of_time() {
+                        next.clear();
+                        break;
+                    }
                     return Err(group_diagnostic(
-                        "search_limit",
+                        rescue.limit_code(),
                         SEARCH_LIMIT_MESSAGE.into(),
                         time,
                         group,
@@ -4759,6 +5257,20 @@ fn solve_with(
                     beam = saved;
                     continue;
                 }
+                // 退回前一小段、放寬接法重走（見 Rescue）；部分解已經在略過音符時不再試。
+                if drop_pass.is_none() {
+                    if let Some(snapshot) = rescue.rewind(time, chart) {
+                        beam = snapshot.beam.clone();
+                        cursor = snapshot.cursor;
+                        expansions = snapshot.expansions;
+                        forks.retain(|fork| fork.time < snapshot.time - EPS);
+                        stuck = None;
+                        if let (Some(skip), Some(saved)) = (skip.as_deref_mut(), &snapshot.skip) {
+                            *skip = saved.clone();
+                        }
+                        continue 'groups;
+                    }
+                }
                 // 略過模式：這一組只有違反標註的展開時，擱著標記接著解。
                 if let (Some(skip), false) = (skip.as_deref_mut(), violators.is_empty()) {
                     break set_aside(skip, violators, time, chart, c);
@@ -4777,9 +5289,10 @@ fn solve_with(
                         if let Some(context) = &v3_context {
                             context.plan(&mut next, fork.time)?;
                         }
-                        prune(&mut next, c, fork.time);
+                        prune(&mut next, c, fork.time, c.beam_width, chart);
                         beam = next;
                         cursor = fork.limit;
+                        rescue.forget_after(fork.time);
                         continue 'groups;
                     }
                 }
@@ -4817,7 +5330,11 @@ fn solve_with(
                         "本模型未找到可行方案：兩手在此時都被佔用，或無法在判定區間內連續接觸。這不代表人類無法遊玩；可嘗試增加 beamWidth、palmRadius 或 glideDistance，或縮短片段。".into(),
                     )
                 };
-                return Err(group_diagnostic(code, message, time, group, chart));
+                let e = group_diagnostic(code, message, time, group, chart);
+                if let Some(walk) = walk {
+                    walk.finish(Some(&e));
+                }
+                return Err(e);
             }
             if drop_pass.is_some() {
                 // 略過最少的才接下去（帶著別條一起畫的 Slide 放掉時會連帶多略過）。
@@ -4861,9 +5378,12 @@ fn solve_with(
         if let Some(context) = &v3_context {
             context.plan(&mut next, time)?;
         }
-        prune(&mut next, c, time);
+        prune(&mut next, c, time, width, chart);
         beam = next;
         cursor = limit;
+    }
+    if let Some(walk) = walk {
+        walk.finish(None);
     }
     let end = chart
         .duration_seconds
@@ -4947,6 +5467,7 @@ fn solve_with(
         });
         let used_touch_sweep = state.used_touch_sweep;
         let (used_early_slide, used_touch_group) = (state.used_early_slide, state.used_touch_group);
+        let used_absorb = state.used_absorb;
         let (used_bundle, used_carry, used_sweep, used_pair_press) = (
             state.used_bundle,
             state.used_carry,
@@ -5000,6 +5521,17 @@ fn solve_with(
             warnings.push(
                 "部分星星重疊的 Slide 由同一隻手一起畫：後一條出發時，手追著的那條星星正好在它的起點，之後兩顆星星重合。".into(),
             );
+        }
+        if used_absorb {
+            warnings.push(
+                "部分 Slide 由追著另一條的手順路畫完：手照那條畫過去，就依序碰過這條的每一個判定區。".into(),
+            );
+        }
+        if !rescue.spans.is_empty() {
+            warnings.push(format!(
+                "有 {} 處照平常的規則走不下去，只在那附近放寬：連刷的每一步可以不到一幀、按著鍵的手可以同時碰旁邊的 Touch、順路就能畫完的 Slide 不另外用手。",
+                rescue.spans.len()
+            ));
         }
         if used_sweep {
             warnings.push(
@@ -5056,6 +5588,7 @@ fn solve_with(
             config_snapshot: c.clone(),
             warnings,
             skipped,
+            rescued: rescue.spans.clone(),
         });
         if solutions.len() == c.top_k {
             break;
@@ -5178,7 +5711,7 @@ fn fingerprint(state: &State, time: f64) -> u64 {
 }
 
 /// Preserve a few distinct active owner/deferred states within the same budget.
-fn prune(states: &mut Vec<State>, c: &SolverConfig, time: f64) {
+fn prune(states: &mut Vec<State>, c: &SolverConfig, time: f64, width: usize, chart: &Chart) {
     states.sort_by(|a, b| compare_states(a, b, c, false));
     if c.is_v3() {
         // 合併未來完全等價的狀態，只留最便宜的；否則 beam 會被「過去不同、之後一樣」的
@@ -5186,11 +5719,11 @@ fn prune(states: &mut Vec<State>, c: &SolverConfig, time: f64) {
         let mut seen = std::collections::HashSet::new();
         states.retain(|state| seen.insert(fingerprint(state, time)));
     }
-    if c.is_legacy() || states.len() <= c.beam_width || c.beam_width < 4 {
-        states.truncate(c.beam_width);
+    if c.is_legacy() || states.len() <= width || width < 4 {
+        states.truncate(width);
         return;
     }
-    let quota = (c.beam_width / 4).min(8);
+    let quota = (width / 4).min(8);
     let mut seen = std::collections::BTreeSet::new();
     let mut selected = std::collections::BTreeSet::new();
     for (i, state) in states.iter().enumerate() {
@@ -5209,8 +5742,21 @@ fn prune(states: &mut Vec<State>, c: &SolverConfig, time: f64) {
             break;
         }
     }
+    if states[0].rescue {
+        // 補救：每條 Slide 都從出發就跟著星星、沒有放開也沒有拖延的走法，一隻手把重疊的 Slide 一路
+        // 畫到底時中途的成本常比別的走法高，會整批被剪掉。
+        let steady = |s: &State| {
+            !s.engaged.is_empty()
+                && s.suspended.is_empty()
+                && s.deposit.is_empty()
+                && s.engaged
+                    .iter()
+                    .all(|(n, at)| (at - chart.notes[*n].motion_start.unwrap()).abs() < EPS)
+        };
+        selected.extend((0..states.len()).filter(|i| steady(&states[*i])).take(8));
+    }
     for i in 0..states.len() {
-        if selected.len() >= c.beam_width {
+        if selected.len() >= width {
             break;
         }
         selected.insert(i);

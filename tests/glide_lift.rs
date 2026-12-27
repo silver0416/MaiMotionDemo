@@ -201,6 +201,133 @@ fn a_slide_that_brushes_a_touch_on_the_way_stays() {
     check("(255){16}2,,A1,1,E", "RRR", &[("A1", "1")]);
 }
 
+/// 按完 Hold 不抬手、直接滑出去的每一步（起點、終點按鍵）。
+fn slide_offs(chart: &Chart, solution: &Solution) -> Vec<(String, String)> {
+    let name = |id: &Option<String>| {
+        let id = id.as_ref().unwrap();
+        let note = chart.notes.iter().find(|n| &n.id == id).unwrap();
+        format!(
+            "{}{}",
+            note.touch_area.as_deref().unwrap_or(""),
+            note.button
+        )
+    };
+    [&solution.left_segments, &solution.right_segments]
+        .into_iter()
+        .flat_map(|segments| segments.windows(3))
+        .filter(|s| s[0].mode == "hold" && s[1].mode == "glide")
+        .map(|s| (name(&s[0].note_id), name(&s[2].note_id)))
+        .collect()
+}
+
+fn check_offs(source: &str, hands: &str, want: &[(&str, &str)]) {
+    for config in models() {
+        let (chart, solution) = play(source, hands, &config);
+        let got = slide_offs(&chart, &solution);
+        let got: Vec<_> = got.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+        let model = (&config.scoring_model, &config.v3_variant);
+        assert_eq!(got, want, "{source} {hands} {model:?}");
+        let total = solution.cost_breakdown.total();
+        assert!((solution.total_cost - total).abs() < 1e-7, "{source}");
+    }
+}
+
+/// 按完 Hold 手本來就貼在面板上：接著同方向的刷鍵，或來不及抬手時，直接從 Hold 滑出去。
+#[test]
+fn a_released_hold_slides_into_the_sweep_that_follows() {
+    // Panopticon（Standard Re:MASTER）113.9 秒：左手按完 4，隔 136 毫秒刷 5、6、7（2026-12-26 使用者回報）。
+    check_offs(
+        "(110){64}6,5,2h[32:3]/4h[32:3],,{8},{64}5,6,7h[32:3],,{8},,E",
+        "LLRLLLL",
+        &[("4", "5")],
+    );
+    // 要先退回去再刷過來，不是從 Hold 一路滑出去。
+    check_offs(
+        "(110){64}2,3,4h[32:3],,{8},{64}3,4,5h[32:3],,{8},,E",
+        "RRRRRR",
+        &[],
+    );
+    // 後面不是刷鍵：只接一顆、接同一顆連按，或換到隔壁鍵再敲一次，都照舊抬手。
+    check_offs("(110){16}4h[16:1],,5,,,,E", "RR", &[]);
+    check_offs("(110){16}4h[16:1],,5,5,,,E", "RRR", &[]);
+    check_offs("(110){16}4h[16:1],,5,6,7,8,1,E", "LLLLLR", &[]);
+    // 放開後隔太久（0.15 秒以上），或不是隔壁鍵。
+    check_offs("(110){8}4h[8:1],,{64}5,6,7,,E", "LLLL", &[]);
+    check_offs("(110){16}3h[16:1],,{64}5,6,7,,E", "LLLL", &[]);
+}
+
+#[test]
+fn a_hold_released_too_late_to_lift_slides_off() {
+    // 75 毫秒來不及抬手，後面只有一顆也一樣；85 毫秒抬手。
+    check_offs("(200){16}4h[16:1],,5,,,,E", "RR", &[("4", "5")]);
+    check_offs("(176){16}4h[16:1],,5,,,,E", "RR", &[]);
+    // 一連串很短的 Hold，每顆都是滑到下一顆。
+    let chain = [("6", "5"), ("5", "4"), ("4", "3")];
+    check_offs(
+        "(110){64}6h[1:0],5h[1:0],4h[1:0],3h[1:0],,,,,E",
+        "LLLL",
+        &chain,
+    );
+    // B.M.S.（Standard MASTER）76.5 秒：每顆長 19 毫秒、每步 37.5 毫秒的刷鍵（2026-12-26 使用者回報）。
+    let long: Vec<_> = ["8", "7", "6", "5", "4", "3"]
+        .windows(2)
+        .map(|w| (w[0], w[1]))
+        .collect();
+    check_offs(
+        "(200){32}8h[64:1],7h[64:1],6h[64:1],5h[64:1],4h[64:1],3h[64:1],,,,E",
+        "LLLLLL",
+        &long,
+    );
+    // 滑移距離設 0 就完全不滑。
+    let off = SolverConfig {
+        glide_distance: 0.0,
+        ..SolverConfig::v3()
+    };
+    let (chart, solution) = play("(200){16}4h[16:1],,5,,,,E", "RR", &off);
+    assert!(slide_offs(&chart, &solution).is_empty());
+}
+
+/// 短到和按一下 Tap 沒有差別的 Hold，滑不滑和同樣位置的 Tap 一樣。
+#[test]
+fn a_hold_as_short_as_a_tap_follows_the_tap_rules() {
+    // Fragrance（Standard Re:MASTER）65.3 秒：長度 0、每步 83 毫秒，同方向四顆以上是長刷。
+    let four = [("3", "4"), ("4", "5"), ("5", "6")];
+    check_offs(
+        "(180){16}3h[1:0],4h[1:0],5h[1:0],6h[1:0],,,,,E",
+        "RRRR",
+        &four,
+    );
+    // 夾在前後同速的敲擊裡也一樣；每步 0.12 秒以上就要明顯比前後快。
+    let run = "7,3h[1:0],4h[1:0],5h[1:0],6h[1:0],8,E";
+    check_offs(&format!("(180){{16}}{run}"), "LRRRRL", &four);
+    check_offs(&format!("(110){{16}}{run}"), "LRRRRL", &[]);
+    check_offs(
+        "(110){4}7,{16}3h[1:0],4h[1:0],5h[1:0],6h[1:0],,{4}8,E",
+        "LRRRRL",
+        &four,
+    );
+    // 按得比一次接觸（0.03 秒）久的就不當成 Tap：同樣的位置，每顆按 55 毫秒，放開後都來得及抬手。
+    check_offs(
+        "(110){4}7,{16}3h[40:1],4h[40:1],5h[40:1],6h[40:1],,{4}8,E",
+        "LRRRRL",
+        &[],
+    );
+    // 兩顆之間夾著另一手的音、或另一隻手可以接走其中一顆的兩顆，都不是短刷。
+    check_offs("(220){16}4h[1:0],8,3h[1:0],7,2,E", "RLRLR", &[]);
+    check_offs("(137.5){4}7,{16}4h[1:0],5,,,{4}7,E", "LRRL", &[]);
+    // 刷鍵裡混著 Tap 也照樣連著滑；比一次接觸長的 Hold 接著短 Hold 的刷鍵，也直接滑出去。
+    check_offs(
+        "(180){16}3,4h[1:0],5,6h[1:0],7,,,,E",
+        "RRRRR",
+        &[("4", "5"), ("6", "7")],
+    );
+    check_offs(
+        "(180){16}2h[8:1],,,3h[1:0],4h[1:0],5h[1:0],6h[1:0],,,,E",
+        "RRRRR",
+        &[("2", "3"), ("3", "4"), ("4", "5"), ("5", "6")],
+    );
+}
+
 /// 改成抬手的動作與成本，和一開始就不准滑移時完全一樣（同樣的手順）。
 #[test]
 fn a_lifted_step_costs_the_same_as_a_plain_strike() {

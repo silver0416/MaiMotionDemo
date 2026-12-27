@@ -1,7 +1,8 @@
-//! 手順決定之後，看每隻手實際打的一整串音，把不該滑的滑移改回抬手。
+//! 手順決定之後，看每隻手實際打的一整串音，把不該滑的滑移改回抬手，把 Hold 放開後該直接滑出去的改成滑移。
 //!
 //! 搜尋途中只知道同一隻手的前一顆，換到隔壁鍵又夠緊就先當成滑移，一串敲擊中間剛好換到隔壁鍵時
 //! 也會滑一下。真人只有刷鍵和來不及抬手時才貼著面板滑，所以等整首的手都定了，再回頭看前後文。
+//! 搜尋時只有上一顆是 Tap 或手掌才會滑，按完 Hold 一律抬手，所以 Hold 放開後滑出去也在這裡補上。
 //! 只改動作與對應的成本，不改分配，也不重排方案。門檻都是 Demo 假設。
 use super::*;
 
@@ -40,8 +41,11 @@ struct Step<'a> {
     gap: f64,
     contact: (f64, f64),
     /// 滑過去的；`tail` 是滑移後半段的位置，前半段在它前一格。沒有後半段的是手還按著上一顆就得走，不能改。
+    /// 短到和按一下 Tap 沒有差別的 Hold 也算，照 Tap 的規則決定滑不滑。
     slides: bool,
     tail: Option<usize>,
+    /// 按完 Hold 放開後移過去的那一段（搜尋時一律當成抬手）。
+    leave: Option<usize>,
 }
 
 impl<'a> Moments<'a> {
@@ -70,7 +74,7 @@ impl<'a> Moments<'a> {
     }
 
     /// 一隻手依序碰到的音，兩兩一步。
-    fn steps(&self, segments: &[MotionSegment]) -> Vec<Step<'a>> {
+    fn steps(&self, segments: &[MotionSegment], c: &SolverConfig) -> Vec<Step<'a>> {
         let mut out = vec![];
         // 上一顆與它最後一段的位置、開始接觸的時刻。
         let mut last: Option<(&'a Note, usize, f64)> = None;
@@ -88,14 +92,23 @@ impl<'a> Moments<'a> {
                 {
                     let sliding = |k: usize| segments[k].mode == "glide";
                     let tail = (sliding(at) && at + 2 == i && sliding(at + 1)).then_some(at + 1);
+                    let leave = (segments[at].mode == "hold"
+                        && at + 2 == i
+                        && segments[at + 1].mode == "travel"
+                        && matches!(segment.mode.as_str(), "tap" | "glide" | "hold"))
+                    .then_some(at + 1);
+                    let brief = leave.is_some_and(|k| within_reach(&segments[k], c))
+                        && from.end_seconds - from.time_seconds <= c.contact_seconds + EPS
+                        && start - since < c.repetition_seconds - EPS;
                     out.push(Step {
                         from,
                         to: note,
                         moments: (a, b),
                         gap: self.times[b] - self.times[a],
                         contact: (since, start),
-                        slides: tail.is_some() || sliding(at) && at + 1 == i,
+                        slides: tail.is_some() || sliding(at) && at + 1 == i || brief,
                         tail,
+                        leave,
                     });
                 }
             }
@@ -111,6 +124,13 @@ impl<'a> Moments<'a> {
             && (b + 1 >= self.times.len()
                 || self.times[b + 1] - self.times[b] >= HURRY * last.gap - EPS)
     }
+}
+
+/// 移過去的距離在滑移的範圍內。
+fn within_reach(moving: &MotionSegment, c: &SolverConfig) -> bool {
+    let to = moving.samples.last().unwrap().point();
+    let distance = moving.samples[0].point().distance(to);
+    distance > EPS && distance <= c.glide_distance
 }
 
 fn same_pace(a: f64, b: f64) -> bool {
@@ -221,7 +241,7 @@ impl Other<'_, '_> {
 fn lifts(steps: &[Step], moments: &Moments, hand: Hand, other: &Other, near: f64) -> Vec<usize> {
     // 來不及抬手的、兩端都是 Touch 的照舊滑過去。
     let fixed = |s: &Step| {
-        s.tail.is_none()
+        s.tail.is_none() && s.leave.is_none()
             || s.contact.1 - s.contact.0 <= NO_LIFT_SECONDS + EPS
             || s.from.touch_area.is_some() && s.to.touch_area.is_some()
     };
@@ -271,16 +291,50 @@ fn lifts(steps: &[Step], moments: &Moments, hand: Hand, other: &Other, near: f64
         .collect()
 }
 
-/// 把兩隻手不該滑的滑移改成「按一下、抬手、移過去再按」，並同步改寫成本與動作紀錄。
+/// 按完 Hold 不抬手、直接滑到下一顆的步驟（`lifted` 是已經決定抬手的步驟）。
+/// 短到和 Tap 沒有差別的，已經照 Tap 的規則決定了。其餘的放開不是敲擊，手本來就貼著面板，所以不看前後的節奏：
+/// 來不及抬手，或下一顆起是同方向的刷鍵，就從 Hold 一路滑出去。只接一顆敲擊，或要先退回去再刷過來的，照舊抬手。
+fn slide_offs(
+    steps: &[Step],
+    segments: &[MotionSegment],
+    lifted: &[usize],
+    c: &SolverConfig,
+) -> Vec<usize> {
+    let slides_off = |k: usize| {
+        let step = &steps[k];
+        let Some(leave) = step.leave.map(|i| &segments[i]) else {
+            return false;
+        };
+        if step.slides {
+            return !lifted.contains(&k);
+        }
+        let gap = leave.end_seconds - leave.start_seconds;
+        let sweeps_on = || {
+            joined(steps, k)
+                && steps[k + 1].slides
+                && !lifted.contains(&(k + 1))
+                && same_way(step.from, step.to, steps[k + 1].to)
+        };
+        within_reach(leave, c)
+            && gap < c.repetition_seconds - EPS
+            && (gap <= NO_LIFT_SECONDS + EPS
+                || step.from.touch_area.is_some() && step.to.touch_area.is_some()
+                || sweeps_on())
+    };
+    (0..steps.len()).filter(|&k| slides_off(k)).collect()
+}
+
+/// 把兩隻手不該滑的滑移改成「按一下、抬手、移過去再按」，Hold 放開後該滑出去的改成滑移，並同步改寫成本與動作紀錄。
 /// 有改動時回傳 true，呼叫端要重算跨手的成本與分數。
 pub(super) fn settle(chart: &Chart, state: &mut State, c: &SolverConfig) -> bool {
     let mut motion = [0, 1].map(|i| state.arms[i].segments.to_vec());
-    if !motion.iter().flatten().any(|s| s.mode == "glide") {
+    let concerns = |s: &MotionSegment| matches!(s.mode.as_str(), "glide" | "hold");
+    if !motion.iter().flatten().any(concerns) {
         return false;
     }
     let moments = Moments::new(chart);
     let touched = state.assignments.to_vec();
-    let steps = [0, 1].map(|i| moments.steps(&motion[i]));
+    let steps = [0, 1].map(|i| moments.steps(&motion[i], c));
     let planned = [Hand::L, Hand::R].map(|hand| {
         let (mine, theirs) = (hand.index(), 1 - hand.index());
         let other = Other {
@@ -297,20 +351,30 @@ pub(super) fn settle(chart: &Chart, state: &mut State, c: &SolverConfig) -> bool
                     && a.start_seconds < s.contact.1 - EPS
             })
         };
-        lifts(&steps[mine], &moments, hand, &other, c.glide_distance)
-            .into_iter()
-            .map(|k| &steps[mine][k])
-            .filter(|s| !brushes(s))
-            .collect::<Vec<_>>()
+        let mut lifted = lifts(&steps[mine], &moments, hand, &other, c.glide_distance);
+        lifted.retain(|&k| !brushes(&steps[mine][k]));
+        let slid = slide_offs(&steps[mine], &motion[mine], &lifted, c);
+        (lifted, slid)
     });
-    if planned.iter().all(Vec::is_empty) {
+    if planned
+        .iter()
+        .all(|(lifted, slid)| lifted.is_empty() && slid.is_empty())
+    {
         return false;
     }
-    let mut struck = BTreeSet::new();
-    for (hand, steps) in [Hand::L, Hand::R].into_iter().zip(&planned) {
+    let mut changed = BTreeMap::new();
+    for (hand, (lifted, slid)) in [Hand::L, Hand::R].into_iter().zip(&planned) {
+        let steps = &steps[hand.index()];
         let segments = &mut motion[hand.index()];
-        for step in steps {
-            let tail = step.tail.expect("只有分成兩段的滑移能改成抬手");
+        // 滑出去的路線與時間不變，只是不離開面板。
+        for step in slid.iter().map(|&k| &steps[k]) {
+            segments[step.leave.unwrap()].mode = "glide".into();
+            let key = (hand.index(), step.to.id.as_str());
+            changed.insert(key, ActionKind::ContinuousContact);
+        }
+        // 按完 Hold 的本來就是抬手，不用改。
+        for step in lifted.iter().map(|&k| &steps[k]) {
+            let Some(tail) = step.tail else { continue };
             let from = segments[tail - 1].samples[0].point();
             let to = segments[tail].samples.last().unwrap().point();
             for (k, mode, end) in [(tail - 1, "tap", from), (tail, "travel", to)] {
@@ -334,7 +398,7 @@ pub(super) fn settle(chart: &Chart, state: &mut State, c: &SolverConfig) -> bool
                 state.cost.repetition +=
                     c.repetition_weight * (1.0 - gap / c.repetition_seconds).max(0.0).powi(2);
             }
-            struck.insert((hand.index(), step.to.id.as_str()));
+            changed.insert((hand.index(), step.to.id.as_str()), ActionKind::Strike);
         }
         state.arms[hand.index()].segments = segments
             .drain(..)
@@ -347,10 +411,10 @@ pub(super) fn settle(chart: &Chart, state: &mut State, c: &SolverConfig) -> bool
             .into_iter()
             .fold(Chain::default(), |chain, mut event| {
                 let id = event.note_id.as_deref().unwrap_or_default();
-                if event.kind == ActionKind::ContinuousContact
-                    && struck.contains(&(event.hand.index(), id))
+                if let (ActionKind::ContinuousContact | ActionKind::Strike, Some(kind)) =
+                    (event.kind, changed.get(&(event.hand.index(), id)))
                 {
-                    event.kind = ActionKind::Strike;
+                    event.kind = *kind;
                 }
                 chain.push(event)
             });

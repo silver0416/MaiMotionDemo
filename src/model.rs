@@ -125,6 +125,9 @@ pub struct HandRoutes {
     pub wifi_single: [Option<Vec<PathSample>>; 2],
     /// WiFi：單手張開同時覆蓋三條線。
     pub wifi_all: Option<Vec<PathSample>>,
+    /// WiFi：等速單手張開會太早碰完（wifi_all 做不到）時，前段放慢、讓三條都在正解區間內完成的
+    /// 路線。平常不用，見求解器的 State::rescue。
+    pub wifi_all_slow: Option<Vec<PathSample>>,
     /// 星星與這條重疊的其他 Slide（音符索引）：這條出發時對方的星星就在起點，之後兩顆重合到
     /// 其中一條結束。正準時追著對方的手順著畫下去，就同時畫過這條。
     pub carriers: Vec<usize>,
@@ -132,6 +135,13 @@ pub struct HandRoutes {
     /// 剩下的判定區，而且在這條的 Critical Perfect 區間內碰到最後一區。這條在那一條出發前
     /// 放開，就由那一筆一起畫完。
     pub sweepers: Vec<usize>,
+    /// 手畫這條就一起畫完、自己不必派手的其他 Slide（音符索引），見 tracking::following。
+    pub followers: Vec<usize>,
+    /// followers 的反向：這條跟著哪一條畫。
+    pub follows: Option<usize>,
+    /// 手準時追著對方的星星畫，順路就碰完這條的每個判定區的其他 Slide：(音符索引, 這條完成的
+    /// 時刻)。平常不用，見求解器的 State::rescue。
+    pub absorbers: Vec<(usize, f64)>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -797,6 +807,17 @@ pub struct Solution {
     /// 舊版存下來的結果沒有這個欄位。
     #[serde(default)]
     pub posture: Option<Posture>,
+    /// 照平常的接法走不下去、放寬接法重走過的時間範圍（求解器內部用，不輸出）。
+    #[serde(skip)]
+    pub rescued: Vec<RescueSpan>,
+}
+
+/// 求解器補救一處走不下去的地方時，放寬接法的時間範圍與試到第幾級（見 solver 的 Rescue）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RescueSpan {
+    pub from: f64,
+    pub to: f64,
+    pub level: usize,
 }
 
 /// 姿勢模型的輸出（src/posture.rs、docs/RULEBOOK.md §11）。座標與盤面相同（圓心 0,0、半徑 1、y 向下），
