@@ -143,7 +143,7 @@
                 onclick={() => press(plugin, action)}
                 disabled={!!run || removing}
               >
-                {action.label}{action.save ? '…' : ''}
+                {action.label}{action.save || action.open || action.more ? '…' : ''}
               </button>
             {/each}
           </div>

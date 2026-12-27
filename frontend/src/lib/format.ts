@@ -2,14 +2,10 @@
 export function formatClock(seconds: number): string {
   if (!Number.isFinite(seconds)) return '--:--.---';
   const sign = seconds < 0 ? '-' : '';
-  const abs = Math.abs(seconds);
-  const minutes = Math.floor(abs / 60);
-  const rest = abs - minutes * 60;
-  const whole = Math.floor(rest);
-  const millis = Math.round((rest - whole) * 1000);
-  const carrySecond = millis === 1000 ? whole + 1 : whole;
-  const shownMillis = millis === 1000 ? 0 : millis;
-  return `${sign}${minutes}:${String(carrySecond).padStart(2, '0')}.${String(shownMillis).padStart(3, '0')}`;
+  // 先四捨五入到毫秒再拆開，59.9999 秒才會進位成 1:00.000。
+  const total = Math.round(Math.abs(seconds) * 1000);
+  const [minutes, whole, millis] = [Math.floor(total / 60000), Math.floor(total / 1000) % 60, total % 1000];
+  return `${sign}${minutes}:${String(whole).padStart(2, '0')}.${String(millis).padStart(3, '0')}`;
 }
 
 export function formatSeconds(seconds: number, digits = 3): string {

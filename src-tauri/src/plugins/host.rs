@@ -6,6 +6,8 @@
 //! <entry> run <action> [...]       一行一筆 JSON 事件：progress／select／done／error
 //! <entry> <其他查詢>                依能力而定（例如 adx-source 的 adx-catalog、adx-chart）
 //! ```
+//! 動作可以先請使用者選檔案（`save` → `--save-path`，`open` → `--open-path`）；`select` 的勾選結果寫成
+//! JSON 字串陣列，用 `--select-file` 交給下一個動作，也可以帶 `save` 在確認後先選存檔位置。
 //! 環境變數 `MMPLUGIN_DATA_DIR` 是外掛自己的資料夾（重裝、升級外掛不會動到）。
 //! 取消時往 stdin 寫一行 `cancel`，外掛收尾後自己結束；幾秒內沒結束才強制關閉。
 
@@ -44,6 +46,14 @@ pub struct SaveSpec {
     pub extensions: Vec<String>,
 }
 
+/// 動作需要使用者先選一個現有的檔案（例如匯入）。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct OpenSpec {
+    pub filter_name: Option<String>,
+    pub extensions: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Action {
@@ -56,6 +66,11 @@ pub struct Action {
     pub confirm: Option<String>,
     #[serde(default)]
     pub save: Option<SaveSpec>,
+    #[serde(default)]
+    pub open: Option<OpenSpec>,
+    /// 按下後還有下一步（例如先勾選內容）；按鈕文字後面加「…」。選檔案的動作不用另外寫。
+    #[serde(default)]
+    pub more: bool,
 }
 
 /// 外掛在設定頁顯示的內容。
@@ -76,6 +91,9 @@ pub struct SelectItem {
     pub detail: Option<String>,
     #[serde(default)]
     pub group: Option<String>,
+    /// 一開始有沒有勾；沒寫就是有。
+    #[serde(default)]
+    pub checked: Option<bool>,
 }
 
 /// 外掛請使用者勾選項目，確認後以勾選的 id 執行 `action`。
@@ -89,6 +107,9 @@ pub struct SelectRequest {
     pub action: String,
     #[serde(default)]
     pub confirm_label: Option<String>,
+    /// 有值時，確認後先請使用者選存檔位置。
+    #[serde(default)]
+    pub save: Option<SaveSpec>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -349,14 +370,21 @@ pub fn panel(plugin: &Installed, data_dir: &Path) -> Result<Panel, String> {
     Ok(panel)
 }
 
+/// 執行動作前使用者選好的東西。
+#[derive(Default)]
+pub struct Inputs<'a> {
+    pub save_path: Option<&'a Path>,
+    pub open_path: Option<&'a Path>,
+    pub selection: Option<&'a [String]>,
+}
+
 /// 執行一個動作直到結束，進度經 `on_progress` 回報。這個函式會阻塞，呼叫端放在背景執行緒。
 pub fn run(
     running: &Running,
     plugin: &Installed,
     data_dir: &Path,
     action: &str,
-    save_path: Option<&Path>,
-    selection: Option<&[String]>,
+    inputs: Inputs,
     mut on_progress: impl FnMut(Progress),
 ) -> Result<RunResult, String> {
     if !is_valid_action(action) {
@@ -366,7 +394,7 @@ pub fn run(
     let id = plugin.manifest.id.clone();
 
     // 勾選的項目可能上千筆，寫成檔案傳給外掛，不放在命令列上。
-    let selection_file = match selection {
+    let selection_file = match inputs.selection {
         Some(items) => {
             let path = data_dir.join(format!(".selection-{}.json", std::process::id()));
             let bytes = serde_json::to_vec(items).map_err(|error| error.to_string())?;
@@ -383,8 +411,11 @@ pub fn run(
 
     let mut command = command(plugin, data_dir);
     command.arg("run").arg(action).stdin(Stdio::piped());
-    if let Some(path) = save_path {
+    if let Some(path) = inputs.save_path {
         command.arg("--save-path").arg(path);
+    }
+    if let Some(path) = inputs.open_path {
+        command.arg("--open-path").arg(path);
     }
     if let Some(path) = &selection_file {
         command.arg("--select-file").arg(path);

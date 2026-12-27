@@ -33,6 +33,8 @@ export interface Bundle {
   version: typeof BUNDLE_VERSION;
   exportedAt: string;
   app: string;
+  /** 標記指示檔匯出的才有：是哪一份指示檔標出來的（匯入時不用） */
+  task?: { id: string; title: string };
   /** 用到的標籤與顏色 */
   tags: RecordTag[];
   items: BundleItem[];
@@ -61,6 +63,7 @@ export function serializeBundle(bundle: Bundle): string {
     `  "version": ${bundle.version},`,
     `  "exportedAt": ${line(bundle.exportedAt)},`,
     `  "app": ${line(bundle.app)},`,
+    ...(bundle.task ? [`  "task": ${line(bundle.task)},`] : []),
     `  "tags": ${tags.length > 0 ? `[\n${tags.join(',\n')}\n  ]` : '[]'},`,
     `  "items": ${items.length > 0 ? `[\n${items.join(',\n')}\n  ]` : '[]'}`,
     '}',

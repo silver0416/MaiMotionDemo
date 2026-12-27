@@ -1,4 +1,13 @@
-import { CANCELLED, analyzeChart, appVersion, cancelAnalysis, isDesktop, nextRequestId } from '../lib/api';
+import {
+  CANCELLED,
+  analyzeChart,
+  appVersion,
+  cancelAnalysis,
+  isDesktop,
+  nextRequestId,
+  openResult,
+  readChart,
+} from '../lib/api';
 import { STORE_ANALYSES, dbGet, dbPut, hashText, stableJson } from '../lib/db';
 import {
   DEFAULT_DRAFT,
@@ -35,6 +44,7 @@ import type {
   BaseChoice,
 } from '../lib/types';
 import { playback } from './playback.svelte';
+import { resultPacks, type ResultPack } from './resultPacks.svelte';
 import { toasts } from './toasts.svelte';
 
 export type Phase = 'empty' | 'analyzing' | 'ready';
@@ -50,8 +60,10 @@ export interface ResultBundle {
   config: SolverConfig;
   firstSeconds: number;
   receivedAt: number;
-  /** 從資料庫載入的既有分析，沒有重新呼叫 Rust。 */
+  /** 從資料庫載入的既有分析或匯入的手順檔，沒有重新求解。 */
   fromCache?: boolean;
+  /** 只讀了譜、沒有求解（標記指示檔的曲目）：沒有任何方案，和參數無關。 */
+  chartOnly?: boolean;
 }
 
 /** 呼叫核心失敗（IPC 錯誤、版本不符等）時保留的請求，供複製除錯資訊。 */
@@ -90,8 +102,12 @@ interface CachedAnalysis {
  * nearby-relax-12：走不下去的地方才讓附近的 Slide 提早離手、附近的 Hold 提早放手，不再整首都跟著放寬。
  * glide-lift-13：滑移只留給刷鍵與來不及抬手的時候，一串敲擊中間換到隔壁鍵改成抬手；左右手分配不變。
  * glide-lift-14：同方向連按每步 0.12 秒以上時，要比前後的音（兩隻手都算）明顯快才滑，否則抬手；左右手分配不變。
+ * hold-slide-15：Hold 放開後接同方向的刷鍵、或來不及抬手時，直接滑到隔壁鍵，不再先抬手；左右手分配不變。
+ * stuck-rescue-16：走不下去時先退回前一小段、放寬接法重走，原本略過或算到上限的譜面多半整首走得通；
+ *   重複寫的 WiFi 與一次出發的一整把 Slide 只畫一次，沒寫長度的 Touch Hold 照 Touch 處理。
+ * time-limit-17：一輪最多算 60 秒（原本 20 秒）；之前算到上限而沒有結果的譜要重算，其餘結果不變。
  */
-export const SOLVER_REVISION = 'glide-lift-14';
+export const SOLVER_REVISION = 'time-limit-17';
 
 /**
  * 個別評分方式的修訂號，只併入該版的快取鍵，不影響其他版本已存在的快取。
@@ -114,6 +130,9 @@ export const SOLVER_REVISION = 'glide-lift-14';
  */
 export const SCORING_REVISION = 'v3-11';
 
+/** 兩個修訂號合起來；手順檔的 revision 也是這個，不同就是別的版本算的。 */
+const RESULT_REVISION = `${SOLVER_REVISION}+${SCORING_REVISION}`;
+
 /** 快取鍵：核心版本＋求解修訂＋原文雜湊＋起始秒數＋已投影的參數。任一項不同就重新分析。 */
 async function cacheKey(
   source: string,
@@ -121,9 +140,8 @@ async function cacheKey(
   config: SolverConfig,
 ): Promise<{ key: string; sourceHash: string }> {
   const [version, sourceHash] = await Promise.all([appVersion(), hashText(source)]);
-  const revision = `${SOLVER_REVISION}+${SCORING_REVISION}`;
   return {
-    key: `${version}|${revision}|${sourceHash}|${firstSeconds}|${stableJson(config)}`,
+    key: `${version}|${RESULT_REVISION}|${sourceHash}|${firstSeconds}|${stableJson(config)}`,
     sourceHash,
   };
 }
@@ -185,7 +203,7 @@ export class Session {
   /** 參數與結果不一致時，畫面必須標示結果不是目前參數的分析。 */
   stale = $derived.by(() => {
     const result = this.result;
-    if (!result) return false;
+    if (!result || result.chartOnly) return false;
     return (
       result.source !== this.source ||
       result.firstSeconds !== this.firstSeconds ||
@@ -346,13 +364,15 @@ export class Session {
   }
 
   /**
-   * 桌面版：呼叫 Rust 核心分析 `source`。
+   * 桌面版：呼叫 Rust 核心分析 `source`。匯入的手順檔裡有這張譜就直接用，不重算；
+   * `fresh` 是一定要重算：畫面上已經是目前參數的結果，還按「重新生成」。
    * `accept` 回傳 false 時不套用結果（例如新增視窗裡語法錯誤，盤面保留原本的譜面），
    * 只把核心回應交回呼叫端顯示診斷。瀏覽器預覽沒有核心，直接回傳 null。
    */
   async analyze(
     source: string = this.source,
     accept: (response: AnalyzeResponse) => boolean = () => true,
+    fresh: boolean = source === this.source && this.result !== null && !this.stale,
   ): Promise<AnalyzeResponse | null> {
     if (!this.desktop) {
       this.#fail('瀏覽器預覽沒有 Rust 核心，無法分析譜面。請改用桌面版。');
@@ -364,7 +384,6 @@ export class Session {
     }
     // 直接呼叫分析時，還在查快取的開啟動作作廢。
     ++this.#loadToken;
-    this.fetching = false;
     const requestId = nextRequestId();
     const request: AnalyzeRequest = {
       requestId,
@@ -376,8 +395,29 @@ export class Session {
     // 核心收到新請求會取消還在跑的舊請求，舊的回應以 CANCELLED 失敗並在下面被丟棄。
     this.#pendingRequestId = requestId;
     this.lastRequestId = requestId;
-    this.phase = 'analyzing';
     this.errorMessage = null;
+    this.fetching = !fresh;
+    const stored = fresh ? null : await this.#openStored(request);
+    if (this.#pendingRequestId !== requestId) return null;
+    this.fetching = false;
+    if (stored && accept(stored.response)) {
+      this.#dropPending();
+      this.source = source;
+      this.lastFailure = null;
+      this.#applyResult({
+        response: stored.response,
+        source,
+        config: request.solverConfig,
+        firstSeconds: request.firstSeconds,
+        receivedAt: Date.now(),
+        fromCache: true,
+      });
+      const { app, revision } = stored.pack;
+      const older = revision === RESULT_REVISION ? '' : `這是 v${app} 算的，要用目前的版本重算請按「重新生成」`;
+      this.#announce(stored.response, '已載入算好的手順', older);
+      return stored.response;
+    }
+    this.phase = 'analyzing';
     toasts.show({ id: ANALYSIS_TOAST, tone: 'busy', title: '分析中', sticky: true });
     try {
       const response = await analyzeChart(request);
@@ -455,11 +495,7 @@ export class Session {
         isV3Config(cached.config ?? {}) &&
         responseMismatch(cached.response) === null
       ) {
-        if (this.#pendingRequestId !== null) {
-          // 還在分析別的譜：直接中斷，改用這份快取。
-          this.#pendingRequestId = null;
-          if (this.desktop) void cancelAnalysis().catch(() => {});
-        }
+        this.#dropPending();
         this.source = source;
         this.errorMessage = null;
         this.lastFailure = null;
@@ -472,15 +508,69 @@ export class Session {
           receivedAt: cached.createdAt,
           fromCache: true,
         });
-        this.#announce(cached.response, true);
+        this.#announce(cached.response, '已載入先前的分析');
         return cached.response;
       }
     }
     if (token !== this.#loadToken) return null;
-    const analysis = this.analyze(source);
-    // analyze 已接手（phase 變成 analyzing），不必再標示查快取中。
-    this.fetching = false;
-    return analysis;
+    return this.analyze(source, undefined, false);
+  }
+
+  /** 匯入的手順檔裡這張譜算好的結果；沒有、參數不同或讀不出來時是 null，照常分析。 */
+  async #openStored(request: AnalyzeRequest): Promise<{ response: AnalyzeResponse; pack: ResultPack } | null> {
+    const { requestId, source, firstSeconds, solverConfig } = request;
+    if (firstSeconds !== 0) return null;
+    try {
+      const found = await resultPacks.find(source, solverConfig);
+      if (!found) return null;
+      const response = await openResult(requestId, source, found.result, solverConfig);
+      return response.status === 'ok' && responseMismatch(response) === null ? { response, pack: found.pack } : null;
+    } catch (error) {
+      console.warn('手順檔讀不出來，照常分析', error);
+      return null;
+    }
+  }
+
+  /** 還在分析別的譜：直接中斷，盤面改用別的結果。 */
+  #dropPending(): void {
+    if (this.#pendingRequestId === null) return;
+    this.#pendingRequestId = null;
+    if (this.desktop) void cancelAnalysis().catch(() => {});
+  }
+
+  /**
+   * 只讀譜、不求解（標記指示檔的曲目）：盤面上只有音符，標記者看不到模型的手。
+   * 不寫快取也不跳分析通知。讀不過時丟出原因，盤面維持原本的譜面；中途又開了別的譜時回傳 false。
+   */
+  async loadChart(source: string): Promise<boolean> {
+    if (!this.desktop) throw new Error('瀏覽器預覽沒有 Rust 核心，請改用桌面版。');
+    const token = ++this.#loadToken;
+    this.fetching = true;
+    try {
+      const response = await readChart(nextRequestId(), source);
+      if (token !== this.#loadToken) return false;
+      if (!response.chart || response.status !== 'ok') {
+        const problem = response.diagnostics.find((item) => item.severity === 'error') ?? response.diagnostics[0];
+        throw new Error(problem?.message ?? '這份譜面讀不出來。');
+      }
+      this.#dropPending();
+      toasts.dismiss(ANALYSIS_TOAST);
+      this.source = source;
+      this.errorMessage = null;
+      this.lastFailure = null;
+      this.lastRequestId = response.requestId;
+      this.#applyResult({
+        response,
+        source,
+        config: projectConfig(this.config),
+        firstSeconds: 0,
+        receivedAt: Date.now(),
+        chartOnly: true,
+      });
+      return true;
+    } finally {
+      if (token === this.#loadToken) this.fetching = false;
+    }
   }
 
   async #store(bundle: ResultBundle): Promise<void> {
@@ -502,7 +592,8 @@ export class Session {
     toasts.show({ id: ANALYSIS_TOAST, tone: 'error', title: '分析未完成', body: message, sticky: true });
   }
 
-  #announce(response: AnalyzeResponse, fromCache = false): void {
+  /** `loaded` 是沒有重新求解時的標題；`note` 是一定要讓使用者看到的補充。 */
+  #announce(response: AnalyzeResponse, loaded?: string, note = ''): void {
     const status = response.status as AnalyzeStatus;
     const label = STATUS_LABEL[status] ?? status;
     if (status === 'ok') {
@@ -513,11 +604,13 @@ export class Session {
       toasts.show({
         id: ANALYSIS_TOAST,
         tone: skipped > 0 ? 'warn' : 'ok',
-        title: fromCache ? '已載入先前的分析' : label,
-        body:
-          skipped > 0
-            ? `${notes} 個 Notes・${candidates} 個候選方案；有 ${skipped} 處模型走不下去，先略過，位置見「方案」分頁。`
-            : `${notes} 個 Notes・${candidates} 個候選方案`,
+        title: loaded ?? label,
+        body: [
+          `${notes} 個 Notes・${candidates} 個候選方案`,
+          ...(skipped > 0 ? [`有 ${skipped} 處模型走不下去，先略過，位置見「方案」分頁`] : []),
+          ...(note ? [note] : []),
+        ].join('；'),
+        keepBody: note !== '',
       });
       return;
     }
@@ -549,6 +642,8 @@ export class Session {
     this.solutionIndex = 0;
     this.errorMessage = null;
     this.lastFailure = null;
+    // 沒有譜面可播：停下來，時間軸回到空的範圍。
+    playback.resetRange(0, 1);
   }
 }
 

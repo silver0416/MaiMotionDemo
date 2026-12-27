@@ -9,12 +9,14 @@
     align?: 'start' | 'end';
     label: string;
     width?: number;
+    /** 打開它的按鈕：按在上面不算點到別處（由按鈕自己收起），往上開時也讓開它。 */
+    anchor?: HTMLElement | null;
     /** focusBack=false 表示因為點到別處而關閉，焦點留在使用者點的地方。 */
     onClose: (focusBack: boolean) => void;
     children: Snippet;
   }
 
-  let { x, y, align = 'start', label, width = 240, onClose, children }: Props = $props();
+  let { x, y, align = 'start', label, width = 240, anchor = null, onClose, children }: Props = $props();
 
   let panel: HTMLElement | null = $state(null);
   let left = $state(0);
@@ -22,20 +24,24 @@
 
   const MARGIN = 8;
 
-  // 開啟時量一次尺寸，貼近視窗邊緣就往內收；聚焦第一個輸入框或按鈕。
+  // 開啟時量一次尺寸，貼近視窗邊緣就往內收；聚焦標了 data-autofocus 的那個，沒有就第一個輸入框或按鈕。
   $effect(() => {
     if (!panel) return;
-    const rect = panel.getBoundingClientRect();
-    const wantLeft = align === 'end' ? x - rect.width : x;
-    left = Math.max(MARGIN, Math.min(wantLeft, window.innerWidth - rect.width - MARGIN));
-    const below = y + rect.height + MARGIN <= window.innerHeight;
-    top = below ? y : Math.max(MARGIN, y - rect.height);
-    void tick().then(() => panel?.querySelector<HTMLElement>('[data-autofocus], input, button')?.focus());
+    // 剛打開時有縮放動畫，getBoundingClientRect 會量得比較小。
+    const { offsetWidth: wide, offsetHeight: tall } = panel;
+    const wantLeft = align === 'end' ? x - wide : x;
+    left = Math.max(MARGIN, Math.min(wantLeft, window.innerWidth - wide - MARGIN));
+    const below = y + tall + MARGIN <= window.innerHeight;
+    const edge = anchor ? anchor.getBoundingClientRect().top - 4 : y;
+    top = below ? y : Math.max(MARGIN, edge - tall);
+    const first = (selector: string) => panel?.querySelector<HTMLElement>(selector);
+    void tick().then(() => (first('[data-autofocus]') ?? first('input, button'))?.focus());
   });
 
   $effect(() => {
     const onPointer = (event: PointerEvent) => {
-      if (panel && !panel.contains(event.target as Node)) onClose(false);
+      const target = event.target as Node;
+      if (panel && !panel.contains(target) && !anchor?.contains(target)) onClose(false);
     };
     // 面板內的清單可以捲動；只有外面捲動時關閉，否則面板會和觸發它的列錯開。
     const onScroll = (event: Event) => {

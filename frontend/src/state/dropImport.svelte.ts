@@ -1,11 +1,15 @@
-// 把檔案拖進主視窗匯入：標記檔交給匯入視窗（同「開啟標記檔」），譜面文字檔等同貼進「新增」再生成。
-import { STATUS_LABEL } from '../lib/contract';
+// 把檔案拖進主視窗匯入：標記檔交給匯入視窗（同「開啟標記檔」），標記指示檔直接打開，手順檔收進本機資料庫，
+// 譜面文字檔等同貼進「新增」再生成。
+import { DEFAULT_DRAFT, STATUS_LABEL, projectConfig } from '../lib/contract';
 import { hashText } from '../lib/db';
+import { isTaskText } from '../lib/labelTask';
 import { byteOffsetToIndex } from '../lib/text';
 import type { AnalyzeResponse, AnalyzeStatus, Diagnostic } from '../lib/types';
 import { errorLog } from './errorLog.svelte';
+import { labelTask } from './labelTask.svelte';
 import { records, sourceHeading } from './records.svelte';
 import { importRequest, parseImportTexts } from './recordsIO.svelte';
+import { isPackFile, resultPacks, sameConfig } from './resultPacks.svelte';
 import { session } from './session.svelte';
 import { toasts } from './toasts.svelte';
 
@@ -71,11 +75,13 @@ interface ReadFile {
   text: string;
 }
 
-async function readFiles(event: DragEvent): Promise<{ files: ReadFile[]; errors: string[] }> {
+/** 手順檔可能有兩百多 MB，不當文字讀，整個交給 resultPacks。 */
+async function readFiles(event: DragEvent): Promise<{ files: ReadFile[]; packs: File[]; errors: string[] }> {
   const transfer = event.dataTransfer;
   const files: ReadFile[] = [];
+  const packs: File[] = [];
   const errors: string[] = [];
-  if (!transfer) return { files, errors };
+  if (!transfer) return { files, packs, errors };
   // 資料夾在 files 裡也是一個 File，只能從 entry 分辨。
   const folders = new Set(
     [...transfer.items]
@@ -88,6 +94,10 @@ async function readFiles(event: DragEvent): Promise<{ files: ReadFile[]; errors:
       errors.push(`${file.name}：這是資料夾，請把裡面的檔案拖進來。`);
       continue;
     }
+    if (isPackFile(file)) {
+      packs.push(file);
+      continue;
+    }
     if (file.size > MAX_BYTES) {
       errors.push(`${file.name}：檔案超過 20 MB，不像標記檔或譜面。`);
       continue;
@@ -98,7 +108,7 @@ async function readFiles(event: DragEvent): Promise<{ files: ReadFile[]; errors:
       errors.push(`${file.name}：讀不到檔案內容。`);
     }
   }
-  return { files, errors };
+  return { files, packs, errors };
 }
 
 /** 依副檔名與內容分成標記檔（JSON）與譜面文字檔；其他類型列進錯誤。 */
@@ -113,7 +123,7 @@ function classify(files: ReadFile[], errors: string[]): { marks: ReadFile[]; cha
       continue;
     }
     if (!CHART_EXTENSIONS.has(ext)) {
-      errors.push(`${file.name}：不支援 .${ext} 檔，只能匯入標記檔（.json）或 simai 譜面文字檔（.txt）。`);
+      errors.push(`${file.name}：不支援 .${ext} 檔，只能匯入標記檔（.json）、手順檔（.zip）或 simai 譜面文字檔（.txt）。`);
       continue;
     }
     if (text.includes('\u0000')) {
@@ -201,6 +211,41 @@ async function addCharts(
   return { added, opened, rejected: firstRejected };
 }
 
+/** 把標記指示檔挑出來放進清單並打開；rest 是剩下的檔案，added 是放進來幾份，errors 是不能用的檔案與曲目。 */
+export async function takeTasks(files: ReadFile[]): Promise<{ rest: ReadFile[]; added: number; errors: string[] }> {
+  const tasks = files.filter((file) => isTaskText(file.text));
+  const rest = files.filter((file) => !tasks.includes(file));
+  return { rest, ...(await labelTask.add(tasks)) };
+}
+
+/** 匯入手順檔並說明匯入了什麼；added 是匯入幾份，errors 是不能用的檔案。 */
+export async function takePacks(files: readonly File[]): Promise<{ added: number; errors: string[] }> {
+  const { added, errors } = await resultPacks.add(files);
+  for (const { pack, saved } of added) {
+    const id = `result-pack:${pack.id}`;
+    const title = `已匯入 ${pack.songs} 首、${pack.charts.length} 張譜的手順`;
+    if (!saved) {
+      const body = '存不進本機資料庫，關掉 App 後要再匯入一次。可能是硬碟空間不夠。';
+      toasts.show({ id, tone: 'warn', title, body, keepBody: true });
+    } else if (!sameConfig(pack, session.requestConfig)) {
+      toasts.show({
+        id,
+        tone: 'warn',
+        title,
+        body: '這些手順是用別的參數算的，用目前的參數載入譜面仍會重新分析。',
+        keepBody: true,
+        sticky: true,
+        ...(sameConfig(pack, projectConfig(DEFAULT_DRAFT))
+          ? { action: { label: '還原預設參數', icon: 'rotate-ccw', run: () => session.resetConfig() } }
+          : {}),
+      });
+    } else {
+      toasts.show({ id, tone: 'ok', title, body: '之後載入這些譜面會直接顯示，不用再分析。' });
+    }
+  }
+  return { added: added.length, errors };
+}
+
 /** 放下檔案：標記檔開匯入視窗確認，譜面逐份分析新增；每個不能匯入的檔案都列出原因。 */
 export async function importDropped(event: DragEvent): Promise<void> {
   if (dialogOpen()) {
@@ -212,8 +257,12 @@ export async function importDropped(event: DragEvent): Promise<void> {
     });
     return;
   }
-  const { files, errors } = await readFiles(event);
-  const { marks, charts } = classify(files, errors);
+  const { files, packs, errors } = await readFiles(event);
+  const tasks = await takeTasks(files);
+  const results = await takePacks(packs);
+  errors.push(...tasks.errors, ...results.errors);
+  const placed = tasks.added + results.added;
+  const { marks, charts } = classify(tasks.rest, errors);
 
   // 有標記檔可匯入時，前面讀不了的檔案一起列在匯入視窗裡（匯入視窗是 modal，通知會被蓋住）。
   let dialogShown = false;
@@ -238,8 +287,8 @@ export async function importDropped(event: DragEvent): Promise<void> {
   if (errors.length > 0) {
     toasts.show({
       id: TOAST_ID,
-      tone: done.length > 0 || dialogShown ? 'warn' : 'error',
-      title: `${errors.length} 個檔案沒有匯入`,
+      tone: done.length > 0 || dialogShown || placed > 0 ? 'warn' : 'error',
+      title: `${errors.length} 項沒有匯入`,
       body: [...done, ...errors].map((line) => line.replace(/。$/, '')).join('；'),
       sticky: true,
       ...(rejected !== null
@@ -252,6 +301,6 @@ export async function importDropped(event: DragEvent): Promise<void> {
     toasts.show({ id: TOAST_ID, tone: 'ok', title: done.join('，') });
     return;
   }
-  // 只拖了標記檔：結果在匯入視窗裡。
-  if (!dialogShown) toasts.show({ id: TOAST_ID, tone: 'error', title: '沒有讀到任何檔案' });
+  // 只拖了標記檔、標記指示檔或手順檔：結果在匯入視窗、清單或通知裡。
+  if (!dialogShown && placed === 0) toasts.show({ id: TOAST_ID, tone: 'error', title: '沒有讀到任何檔案' });
 }

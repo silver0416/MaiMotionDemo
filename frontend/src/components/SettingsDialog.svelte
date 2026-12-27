@@ -35,7 +35,17 @@
     TEMOTO_MODELS,
     v3Label,
   } from '../lib/contract';
-  import { STORE_ANALYSES, STORE_EVALUATIONS, STORE_RECORDS, STORE_SETTINGS, dbClear, dbCount } from '../lib/db';
+  import {
+    STORE_ANALYSES,
+    STORE_EVALUATIONS,
+    STORE_RECORDS,
+    STORE_RESULTS,
+    STORE_SETTINGS,
+    STORE_TASKS,
+    STORE_TASK_DRAFTS,
+    dbClear,
+    dbCount,
+  } from '../lib/db';
   import { annotation } from '../state/annotation.svelte';
   import { copyText, versionInfoLines } from '../lib/debug';
   import { reducedMotion } from '../lib/press';
@@ -43,6 +53,8 @@
   import { releaseNotes } from '../state/releaseNotes.svelte';
   import { updateState } from '../state/update.svelte';
   import { cacheEvents } from '../state/cacheEvents.svelte';
+  import { labelTask } from '../state/labelTask.svelte';
+  import { resultPacks, type ResultPack } from '../state/resultPacks.svelte';
   import { records } from '../state/records.svelte';
   import { exportPrefs } from '../state/exportPrefs.svelte';
   import { SOLVER_REVISION, session } from '../state/session.svelte';
@@ -251,7 +263,7 @@
   /** 桌面核心保存的 simai Wiki 快取；瀏覽器預覽或讀取失敗時為 null。 */
   let wikiCache = $state<WikiCacheInfo | null>(null);
   /** 危險操作要按兩次：第一次只切成確認狀態。 */
-  let confirming = $state<'cache' | 'all' | 'videos' | null>(null);
+  let confirming = $state<'cache' | 'all' | 'videos' | `pack:${string}` | null>(null);
   /** 影片同步用的工具與已下載影片（只有桌面版）。 */
   const videos = new VideoLibrary();
   let working = $state(false);
@@ -445,6 +457,15 @@
     });
   }
 
+  async function removePack(pack: ResultPack) {
+    if (confirming !== `pack:${pack.id}`) {
+      confirming = `pack:${pack.id}`;
+      return;
+    }
+    confirming = null;
+    await resultPacks.remove(pack);
+  }
+
   async function clearCache() {
     if (confirming !== 'cache') {
       confirming = 'cache';
@@ -479,7 +500,15 @@
     working = true;
     // 先停掉雲端同步、刪掉同步狀態（雲端上的資料不動），清空的本機才不會被當成「全部刪掉」送到其他裝置。
     if (session.desktop) await cloudSync.forgetForReset();
-    const ok = await dbClear(STORE_RECORDS, STORE_SETTINGS, STORE_ANALYSES, STORE_EVALUATIONS);
+    const ok = await dbClear(
+      STORE_RECORDS,
+      STORE_SETTINGS,
+      STORE_ANALYSES,
+      STORE_EVALUATIONS,
+      STORE_TASKS,
+      STORE_TASK_DRAFTS,
+      STORE_RESULTS,
+    );
     // Wiki 快取不是使用者資料，清不掉也不擋住重設；下次清除暫存可再試。
     await clearWiki();
     try {
@@ -498,6 +527,8 @@
       toasts.show({ id: 'settings-clear', tone: 'error', title: '清除失敗', body: '無法存取本機資料庫。' });
       return;
     }
+    labelTask.reset();
+    resultPacks.reset();
     records.reset();
     errorLog.reset();
     session.clearResult();
@@ -1128,12 +1159,34 @@
         </div>
       </div>
 
+      {#each resultPacks.packs as pack (pack.id)}
+        {@const asking = confirming === `pack:${pack.id}`}
+        <div class="data-row" class:is-confirming={asking}>
+          <div class="data-text">
+            <div class="data-title">手順檔「{pack.title}」</div>
+            <p class="xsmall muted mono usage">
+              <span>{pack.songs} 首・{pack.charts.length} 張・{formatBytes(pack.file.size)}</span>
+              <span>v{pack.app} 計算</span>
+            </p>
+            <p class="field-hint help">載入這些譜面時直接顯示算好的手順，不用再分析。移除後照常分析，譜面紀錄與標注不受影響。</p>
+          </div>
+          <div class="data-actions">
+            {#if asking}
+              <button class="btn" onclick={() => (confirming = null)}>取消</button>
+            {/if}
+            <button class="btn" class:btn--danger={asking} onclick={() => removePack(pack)}>
+              <Icon name="trash" />{asking ? '確定移除' : '移除'}
+            </button>
+          </div>
+        </div>
+      {/each}
+
       <div class="data-row" class:is-confirming={confirming === 'all'}>
         <div class="data-text">
           <div class="data-title">清除所有使用者資料</div>
           <p class="field-hint">
-            刪除全部譜面紀錄（{records.items.length} 筆）、參數與顯示設定、錯誤紀錄、分析與比對暫存、Wiki 快取、欄寬等介面偏好，
-            回到第一次啟動的狀態。無法復原。{#if cloudSync.connection}已連結的雲端同步也會中斷連結，雲端上的資料不會刪除。{/if}
+            刪除全部譜面紀錄（{records.items.length} 筆）、標記指示檔、手順檔、參數與顯示設定、錯誤紀錄、分析與比對暫存、Wiki
+            快取、欄寬等介面偏好，回到第一次啟動的狀態。無法復原。{#if cloudSync.connection}已連結的雲端同步也會中斷連結，雲端上的資料不會刪除。{/if}
           </p>
           {#if confirming === 'all'}
             <p class="field-error">再按一次「確定全部清除」才會執行，應用程式會重新載入。</p>

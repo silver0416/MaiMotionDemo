@@ -399,6 +399,15 @@ export interface FollowRequest {
   drafts: (Hand | null)[];
 }
 
+/** 問 Rust 目前的手有哪些地方模型沒把握。兩份手都和 outlook.steps 一一對應，沒有的是 null。 */
+export interface DoubtRequest {
+  outlook: HandOutlook;
+  /** 確認過的手；其他步驟會照這些手重算 */
+  known: (Hand | null)[];
+  /** 要問的步驟目前的手 */
+  hands: (Hand | null)[];
+}
+
 /** Majdata 搜尋結果（Rust search_majdata_charts，camelCase）。 */
 export interface MajdataChartSummary {
   id: string;
@@ -811,6 +820,15 @@ export interface PluginAction {
   confirm: string | null;
   /** 有值時先讓使用者選存檔位置，選到的路徑當 savePath 傳給外掛。 */
   save: PluginSaveSpec | null;
+  /** 有值時先讓使用者選一個現有的檔案，選到的路徑當 openPath 傳給外掛。 */
+  open: PluginOpenSpec | null;
+  /** 按下後還有下一步，按鈕文字後面加「…」。 */
+  more: boolean;
+}
+
+export interface PluginOpenSpec {
+  filterName: string | null;
+  extensions: string[];
 }
 
 /** 外掛目前要在設定頁顯示的內容；每次動作結束後重讀。 */
@@ -825,6 +843,8 @@ export interface PluginSelectItem {
   label: string;
   detail: string | null;
   group: string | null;
+  /** 一開始有沒有勾；null 是有。 */
+  checked: boolean | null;
 }
 
 /** 動作結束後外掛要使用者勾選項目；確認後以 action 再執行一次，勾選的 id 放 selection。 */
@@ -834,6 +854,8 @@ export interface PluginSelectRequest {
   items: PluginSelectItem[];
   action: string;
   confirmLabel: string | null;
+  /** 有值時確認後先讓使用者選存檔位置。 */
+  save: PluginSaveSpec | null;
 }
 
 export interface PluginRunResult {

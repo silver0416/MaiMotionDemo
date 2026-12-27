@@ -319,6 +319,7 @@ pub mod commands {
         id: String,
         action: String,
         save_path: Option<String>,
+        open_path: Option<String>,
         selection: Option<Vec<String>>,
     ) -> Result<RunResult, String> {
         let base = base(&app)?;
@@ -330,7 +331,6 @@ pub mod commands {
         }
         blocking(move || {
             let plugin = ready(&base, &state, &id)?;
-            let save_path = save_path.map(PathBuf::from);
             let emitter = app.clone();
             let plugin_id = id.clone();
             host::run(
@@ -338,8 +338,11 @@ pub mod commands {
                 &plugin,
                 &data_dir(&base, &id),
                 &action,
-                save_path.as_deref(),
-                selection.as_deref(),
+                host::Inputs {
+                    save_path: save_path.as_deref().map(Path::new),
+                    open_path: open_path.as_deref().map(Path::new),
+                    selection: selection.as_deref(),
+                },
                 move |progress| {
                     let _ = emitter.emit(
                         "plugin-progress",

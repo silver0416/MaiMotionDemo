@@ -6,6 +6,9 @@
  * - evaluations：標註比對結果的暫存（2026-11-08 起），依「紀錄＋路線＋參數」為鍵、以 recordId 建索引；
  *   換模型時先顯示暫存，見 state/annotation.svelte.ts。放在另一個資料庫（maimotion-evaluations）：
  *   主資料庫的版本號不動，舊版 App 和新版同時開著、或改回舊版時，主資料庫照樣打得開。
+ * - tasks、taskDrafts：標記指示檔和每一首標到哪裡（2026-12-27 起），同樣的理由放在另一個資料庫
+ *   （maimotion-tasks）；只存在本機，見 state/labelTask.svelte.ts。
+ * - results：匯入的手順檔（2026-12-27 起），同樣另外一個資料庫（maimotion-results）；只存在本機，見 state/resultPacks.svelte.ts。
  *
  * 所有函式在資料庫無法開啟時都不丟例外，讓應用退回只存在記憶體的模式。
  */
@@ -16,11 +19,18 @@ const DB_NAME = 'maimotion';
 const DB_VERSION = 1;
 const EVALUATION_DB_NAME = 'maimotion-evaluations';
 const EVALUATION_DB_VERSION = 1;
+const TASK_DB_NAME = 'maimotion-tasks';
+const TASK_DB_VERSION = 1;
+const RESULT_DB_NAME = 'maimotion-results';
+const RESULT_DB_VERSION = 1;
 
 export const STORE_RECORDS = 'records';
 export const STORE_SETTINGS = 'settings';
 export const STORE_ANALYSES = 'analyses';
 export const STORE_EVALUATIONS = 'evaluations';
+export const STORE_TASKS = 'tasks';
+export const STORE_TASK_DRAFTS = 'taskDrafts';
+export const STORE_RESULTS = 'results';
 
 const openings = new Map<string, Promise<IDBDatabase | null>>();
 
@@ -72,9 +82,30 @@ function openEvaluations(): Promise<IDBDatabase | null> {
   });
 }
 
+function openTasks(): Promise<IDBDatabase | null> {
+  return open(TASK_DB_NAME, TASK_DB_VERSION, (db) => {
+    if (!db.objectStoreNames.contains(STORE_TASKS)) db.createObjectStore(STORE_TASKS, { keyPath: 'id' });
+    if (!db.objectStoreNames.contains(STORE_TASK_DRAFTS)) db.createObjectStore(STORE_TASK_DRAFTS, { keyPath: 'id' });
+  });
+}
+
+function openResults(): Promise<IDBDatabase | null> {
+  return open(RESULT_DB_NAME, RESULT_DB_VERSION, (db) => {
+    if (!db.objectStoreNames.contains(STORE_RESULTS)) db.createObjectStore(STORE_RESULTS, { keyPath: 'id' });
+  });
+}
+
+/** 不在主資料庫的 store 各自的開法。 */
+const OPENERS = new Map([
+  [STORE_EVALUATIONS, openEvaluations],
+  [STORE_TASKS, openTasks],
+  [STORE_TASK_DRAFTS, openTasks],
+  [STORE_RESULTS, openResults],
+]);
+
 /** store 所在的資料庫。 */
 function openDb(store: string): Promise<IDBDatabase | null> {
-  return store === STORE_EVALUATIONS ? openEvaluations() : openMain();
+  return (OPENERS.get(store) ?? openMain)();
 }
 
 function done<T>(request: IDBRequest<T>): Promise<T> {
@@ -222,13 +253,16 @@ export async function dbCount(store: string): Promise<number | null> {
   }
 }
 
-/** 清空指定的 store（可跨兩個資料庫，各自一個交易）；全部成功才回傳 true。 */
+/** 清空指定的 store（可跨資料庫，各自一個交易）；全部成功才回傳 true。 */
 export async function dbClear(...stores: string[]): Promise<boolean> {
-  const groups = [stores.filter((store) => store !== STORE_EVALUATIONS), stores.filter((store) => store === STORE_EVALUATIONS)];
+  const groups = new Map<typeof openMain, string[]>();
+  for (const store of stores) {
+    const opener = OPENERS.get(store) ?? openMain;
+    groups.set(opener, [...(groups.get(opener) ?? []), store]);
+  }
   let ok = true;
-  for (const group of groups) {
-    if (group.length === 0) continue;
-    const db = await openDb(group[0]);
+  for (const [opener, group] of groups) {
+    const db = await opener();
     if (!db) {
       ok = false;
       continue;

@@ -2,7 +2,7 @@
 // 接收影片視窗的影片連結、跟隨時間與標註快捷鍵。
 
 import { isDesktop } from '../lib/api';
-import { progress } from '../lib/annotation';
+import { searchLevel } from '../lib/labelTask';
 import { stepLabel } from '../lib/notes';
 import {
   openChannel,
@@ -14,6 +14,7 @@ import {
   type ToVideo,
 } from '../lib/video';
 import { annotation } from './annotation.svelte';
+import { labelTask } from './labelTask.svelte';
 import { playback } from './playback.svelte';
 import { maidataField, recordTitle, records, WIKI_TYPE_LABEL, wikiDifficultyLabel } from './records.svelte';
 import { session } from './session.svelte';
@@ -30,6 +31,8 @@ const JUMP_SECONDS = 0.15;
 function queryFor(): string {
   const record = records.active;
   if (!record) return '';
+  const task = labelTask.current;
+  if (task) return searchQuery(task.item.title, searchLevel(task.item));
   const origin = record.wiki ?? record.adx;
   if (origin) {
     const type = origin.chartType === 'deluxe' ? 'でらっくす譜面' : WIKI_TYPE_LABEL[origin.chartType];
@@ -67,7 +70,7 @@ class VideoSync {
     const record = records.active;
     const notes = annotation.ordered;
     const step = annotation.currentStep;
-    const stats = progress(annotation.routed, notes);
+    const stats = annotation.stats;
     return {
       recordId: record?.id ?? null,
       title: record ? recordTitle(record) : '',

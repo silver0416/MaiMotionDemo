@@ -20,6 +20,8 @@
     type RecordTag,
   } from '../state/records.svelte';
   import { exportRecords } from '../state/recordsIO.svelte';
+  import { isDone } from '../lib/labelTask';
+  import { labelTask } from '../state/labelTask.svelte';
   import { saveExport, showSaved } from '../state/exportPrefs.svelte';
   import { errorLog } from '../state/errorLog.svelte';
   import { toasts } from '../state/toasts.svelte';
@@ -402,10 +404,7 @@
         } else {
           confirmingId = record.id;
           await tick();
-          // 焦點先放在「取消」，誤按 Enter 不會直接刪掉。
-          listEl
-            ?.querySelector<HTMLElement>(`[data-record-id="${CSS.escape(record.id)}"] .confirm .btn:not(.btn--danger)`)
-            ?.focus();
+          focusCancel(listEl);
         }
         break;
     }
@@ -689,6 +688,11 @@
   let confirmingId = $state<string | null>(null);
   let confirmingBulk = $state(false);
 
+  /** 某一列切成確認狀態後，焦點先放在「取消」，誤按 Enter 不會直接刪掉。 */
+  function focusCancel(list: HTMLElement | null) {
+    list?.querySelector<HTMLElement>('.confirm .btn:not(.btn--danger)')?.focus();
+  }
+
   function remove(record: ChartRecord) {
     const wasActive = records.activeId === record.id;
     const removed = records.removeMany([record.id]);
@@ -728,7 +732,8 @@
   $effect(() => {
     const id = records.activeId;
     const list = listEl;
-    if (!id) return;
+    // 標記指示檔的曲目不在這份清單裡。
+    if (!id || labelTask.current) return;
     untrack(() => {
       if (!multi && selected[0] !== id) selectOnly(id);
     });
@@ -742,7 +747,81 @@
   }
 
   const folderName = (id: string | undefined) => records.folderById(id)?.name;
+
+  // ---- 標記指示檔：一份一列，排在譜面紀錄上面 ----
+
+  const taskRows = $derived(
+    labelTask.tasks.map((task) => {
+      const total = labelTask.total(task.id);
+      const done = isDone(total);
+      return {
+        id: task.id,
+        title: task.title,
+        done,
+        note: `${done ? '全部標完' : `已標 ${total.done}／${total.total} 段`}・${task.items.length} 首`,
+        active: labelTask.current?.task.id === task.id,
+      };
+    }),
+  );
+  type TaskRow = (typeof taskRows)[number];
+
+  const TASK_MENU: MenuItem[] = [
+    { id: 'export', label: '匯出標記檔', icon: 'download' },
+    { id: 'remove', label: '移除', icon: 'trash', danger: true, divider: true },
+  ];
+  let taskMenu = $state<{ task: TaskRow; x: number; y: number; align: 'start' | 'end'; from: HTMLElement } | null>(null);
+  /** 移除也要按兩次，和刪除紀錄一樣。 */
+  let confirmingTask = $state<string | null>(null);
+  let taskListEl: HTMLElement | null = $state(null);
+
+  function openTaskMenu(task: TaskRow, event: MouseEvent | KeyboardEvent, from: HTMLElement) {
+    event.preventDefault();
+    confirmingTask = null;
+    const rect = from.getBoundingClientRect();
+    if (event.type === 'contextmenu') {
+      const { clientX: x, clientY: y } = event as MouseEvent;
+      taskMenu = { task, x, y, align: 'start', from };
+    } else if (event.type === 'click') {
+      taskMenu = { task, x: rect.right, y: rect.bottom + 4, align: 'end', from };
+    } else {
+      taskMenu = { task, x: rect.left + 24, y: rect.bottom, align: 'start', from };
+    }
+  }
+
+  async function selectTaskMenu(action: string) {
+    const id = taskMenu?.task.id;
+    taskMenu = null;
+    if (!id) return;
+    if (action === 'export') {
+      void labelTask.export(id);
+      return;
+    }
+    confirmingTask = id;
+    await tick();
+    focusCancel(taskListEl);
+  }
+
+  function removeTask(id: string) {
+    confirmingTask = null;
+    labelTask.remove(id);
+  }
+
+  function closeTaskMenu(focusBack: boolean) {
+    const from = taskMenu?.from;
+    taskMenu = null;
+    if (focusBack) from?.focus();
+  }
 </script>
+
+{#snippet confirmRow(question: string, label: string, onYes: () => void, onNo: () => void)}
+  <div class="confirm">
+    <span class="small">{question}</span>
+    <div class="row">
+      <button class="btn btn--danger" onclick={onYes}><Icon name="trash" />{label}</button>
+      <button class="btn" onclick={onNo}><Icon name="x" />取消</button>
+    </div>
+  </div>
+{/snippet}
 
 <div class="records">
   <div class="records-head">
@@ -950,8 +1029,53 @@
   {/if}
 
   <div class="records-body scroll">
+    {#if taskRows.length > 0}
+      <ul class="list tasks" bind:this={taskListEl} aria-label="標記指示檔">
+        {#each taskRows as task (task.id)}
+          <li class="item" class:is-active={task.active} class:is-menu={taskMenu?.task.id === task.id}>
+            {#if confirmingTask === task.id}
+              {@render confirmRow(
+                '移除這份指示檔和標過的內容？',
+                '移除',
+                () => removeTask(task.id),
+                () => (confirmingTask = null),
+              )}
+            {:else}
+              <button
+                class="open"
+                onclick={() => !task.active && void labelTask.open(task.id)}
+                oncontextmenu={(event) => openTaskMenu(task, event, event.currentTarget)}
+                onkeydown={(event) => {
+                  if (event.key === 'F10' && event.shiftKey) openTaskMenu(task, event, event.currentTarget);
+                }}
+                aria-current={task.active ? 'true' : undefined}
+                title={task.title}
+              >
+                <span class="item-title">
+                  <Icon name={task.done ? 'circle-check' : 'list-checks'} size={13} />
+                  <span class="item-title-text">{task.title}</span>
+                </span>
+                <span class="item-preview xsmall">{task.note}</span>
+              </button>
+              <button
+                class="more btn btn--icon"
+                onclick={(event) => openTaskMenu(task, event, event.currentTarget)}
+                aria-label={`${task.title} 的更多動作`}
+                aria-haspopup="menu"
+                aria-expanded={taskMenu?.task.id === task.id}
+                title="更多動作（也可以在列上按右鍵）"
+              >
+                <Icon name="more-horizontal" size={16} />
+              </button>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    {/if}
     {#if !records.loaded && records.items.length === 0}
       <p class="empty small muted">讀取紀錄中…</p>
+    {:else if records.items.length === 0 && taskRows.length > 0}
+      <!-- 上面已經有指示檔可以開，不用再說還沒有譜面。 -->
     {:else if records.items.length === 0}
       <p class="empty small muted">還沒有譜面。<span class="help">按「新增」貼上 simai 或 maidata.txt，或從 Majdata、simai Wiki 搜尋匯入。</span></p>
     {:else if visible.length === 0}
@@ -989,17 +1113,7 @@
             oncontextmenu={(event) => confirmingId !== record.id && openContextMenu(record, event)}
           >
             {#if confirmingId === record.id}
-              <div class="confirm">
-                <span class="small">刪除這筆紀錄？</span>
-                <div class="row">
-                  <button class="btn btn--danger" onclick={() => remove(record)}>
-                    <Icon name="trash" />刪除
-                  </button>
-                  <button class="btn" onclick={() => (confirmingId = null)}>
-                    <Icon name="x" />取消
-                  </button>
-                </div>
-              </div>
+              {@render confirmRow('刪除這筆紀錄？', '刪除', () => remove(record), () => (confirmingId = null))}
             {:else}
               <button
                 class="open"
@@ -1073,6 +1187,18 @@
     label={menuBulk ? `選取的 ${selected.length} 筆紀錄的動作` : `${recordTitle(menuRecord)} 的動作`}
     onSelect={selectMenu}
     onClose={closeMenu}
+  />
+{/if}
+
+{#if taskMenu}
+  <ContextMenu
+    items={TASK_MENU}
+    x={taskMenu.x}
+    y={taskMenu.y}
+    align={taskMenu.align}
+    label={`${taskMenu.task.title} 的動作`}
+    onSelect={selectTaskMenu}
+    onClose={closeTaskMenu}
   />
 {/if}
 
@@ -1533,6 +1659,13 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
+  }
+
+  /* 標記指示檔和下面的譜面紀錄之間一條分隔線。 */
+  .tasks {
+    margin-bottom: var(--space-2);
+    padding-bottom: var(--space-2);
+    border-bottom: 1px solid var(--c-border);
   }
 
   .item {

@@ -11,9 +11,13 @@
     V3_BREAKDOWN_KEYS,
     V3_SCORE_GROUPS,
   } from '../lib/contract';
+  import { spotFrom, type DoubtSpot } from '../lib/doubt';
   import { formatClock, formatNumber } from '../lib/format';
+  import { stepLabel } from '../lib/notes';
   import { PALM_APPROX_HINT, coveredTargets, palmSeconds } from '../lib/palm';
+  import { bounce } from '../lib/press';
   import { skippedPartLabel, skippedSpots, type SkippedSpot } from '../lib/skipped';
+  import { doubt } from '../state/doubt.svelte';
   import { playback } from '../state/playback.svelte';
   import { session } from '../state/session.svelte';
   import type {
@@ -84,6 +88,16 @@
     const first = spot.parts[0];
     if (first) session.selectNote(first.noteId);
     playback.seek(spot.timeSeconds);
+  }
+
+  function doubtText(spot: DoubtSpot): string {
+    return spot.steps.map((step) => stepLabel(step, session.pathById)).join('、');
+  }
+
+  /** 只移動播放時間、不選取音符：選了音符會換到「逐項」分頁，就不能一處一處往下看。 */
+  function seekDoubt(direction: 1 | -1) {
+    const spot = spotFrom(doubt.spots, playback.time, direction);
+    if (spot) playback.seek(spot.from);
   }
 
   interface SolutionStats {
@@ -278,6 +292,37 @@
             </li>
           {/each}
         </ul>
+      </section>
+    {/if}
+    {#if doubt.spots.length > 0}
+      <section class="section">
+        <div class="section-title doubt-head">
+          <span>沒把握的地方（{doubt.spots.length}）</span>
+          <span class="doubt-nav">
+            <button class="btn btn--icon" use:bounce={-1} onclick={() => seekDoubt(-1)} aria-label="上一處沒把握的地方" title="上一處">
+              <Icon name="chevron-left" size={14} />
+            </button>
+            <button class="btn btn--icon" use:bounce={1} onclick={() => seekDoubt(1)} aria-label="下一處沒把握的地方" title="下一處">
+              <Icon name="chevron-right" size={14} />
+            </button>
+          </span>
+        </div>
+        <p class="field-hint help">
+          模型對這幾處的左右手沒把握，比較可能選錯，要檢查就從這裡開始。盤面上寫成 L? 或 R?。
+        </p>
+        <details class="doubt-all">
+          <summary>列出全部</summary>
+          <ul class="skip-list">
+            {#each doubt.spots as spot (spot.from)}
+              <li>
+                <button class="skip-row" title={doubtText(spot)} onclick={() => playback.seek(spot.from)}>
+                  <span class="mono xsmall muted">{formatClock(spot.from)}</span>
+                  <span class="skip-what">{doubtText(spot)}</span>
+                </button>
+              </li>
+            {/each}
+          </ul>
+        </details>
       </section>
     {/if}
     <section class="section">
@@ -840,6 +885,19 @@
     flex-direction: column;
     gap: var(--space-2);
     color: var(--c-text-dim);
+  }
+
+  .doubt-head {
+    margin-bottom: 0;
+  }
+
+  .doubt-nav {
+    display: inline-flex;
+    gap: var(--space-1);
+  }
+
+  .doubt-all {
+    margin-top: var(--space-2);
   }
 
   .skip-list {

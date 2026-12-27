@@ -102,7 +102,9 @@
   } from '../lib/glove';
   import { theme } from '../lib/theme.svelte';
   import { elbowRail, samplePosture } from '../lib/posture';
+  import { annotation } from '../state/annotation.svelte';
   import { session } from '../state/session.svelte';
+  import { doubt } from '../state/doubt.svelte';
   import { playback } from '../state/playback.svelte';
   import { reducedMotion } from '../lib/press';
   import { view } from '../state/view.svelte';
@@ -421,6 +423,7 @@
   function tagFor(
     noteId: string,
   ): { text: string; hand: Hand; handover: boolean; dual: boolean } | null {
+    if (annotation.scope) return markTag(noteId);
     const list = session.assignmentsByNote.get(noteId) ?? [];
     if (list.length === 0) return null;
     const handovers = session.handoversByNote.get(noteId) ?? [];
@@ -445,6 +448,19 @@
     }
     const hands = [...new Set(list.map((item) => item.hand))];
     return { text: hands.join('/'), hand: hands[0], handover: false, dual: false };
+  }
+
+  /** 標記指示檔的曲目沒有模型的手，標籤寫標記者自己標的。 */
+  function markTag(noteId: string): ReturnType<typeof tagFor> {
+    const mark = annotation.mark(session.noteById.get(noteId) ?? null);
+    const { hand, track } = mark ?? {};
+    if (track === 'LR') return { text: 'L+R滑', hand: 'L', handover: false, dual: true };
+    const last = mark?.handovers?.at(-1);
+    if (track && last) return { text: `${track}→${last.to}`, hand: track, handover: true, dual: false };
+    const first = hand ?? track;
+    if (!first) return null;
+    const text = track && track !== first ? `${first}起${track}滑` : first;
+    return { text, hand: first, handover: false, dual: false };
   }
 
   function px(point: Point): Point {
@@ -600,7 +616,11 @@
 
   function noteLabel(note: Note, visual: NoteVisual): string {
     const tag = tagFor(note.id);
-    const hand = tag ? `，指派 ${tag.text}` : '，此候選沒有指派資料';
+    const hand = tag
+      ? `，指派 ${tag.text}${doubt.has(note.id) ? '（沒把握）' : ''}`
+      : annotation.scope
+        ? ''
+        : '，此候選沒有指派資料';
     const place = note.touchArea ? `，${TOUCH_AREA_PLACE[note.touchArea] ?? ''}` : '';
     const fireworks = note.modifiers.fireworks ? '，判定時間有煙火' : '';
     return `${noteCaption(note)}${place}，Note ${note.id}，時間 ${formatClock(
@@ -1195,7 +1215,7 @@
                       ><tspan class="tag-plain">滑</tspan>
                     {:else}
                       {tag.text}
-                    {/if}
+                    {/if}{#if doubt.has(note.id)}<tspan class:tag-plain={tag.dual}>?</tspan>{/if}
                   </text>
                 {/if}
               </g>

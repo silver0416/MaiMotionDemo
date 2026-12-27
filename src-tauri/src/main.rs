@@ -13,7 +13,8 @@ mod video;
 mod wiki;
 
 use mai_motion_core::{
-    AnalyzeRequest, AnalyzeResponse, EvaluateRequest, EvaluateResponse, FollowRequest,
+    AnalyzeRequest, AnalyzeResponse, DoubtRequest, EvaluateRequest, EvaluateResponse,
+    FollowRequest, SolverConfig, StoredResult,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -121,6 +122,40 @@ async fn chart_note_keys(source: String) -> Result<Vec<String>, String> {
     .map_err(|e| format!("解析工作失敗：{e}"))?
 }
 
+/// 標記指示檔的曲目：只讀譜、不求解，盤面上不會有模型的手。很快就好，不佔用也不取消進行中的分析。
+#[tauri::command]
+async fn read_chart(request_id: String, source: String) -> Result<AnalyzeResponse, String> {
+    tauri::async_runtime::spawn_blocking(move || mai_motion_core::read_chart(request_id, &source))
+        .await
+        .map_err(|e| format!("解析工作失敗：{e}"))
+}
+
+/// 譜面內容的代號：在匯入的手順檔裡找這張譜用的。讀不過的譜沒有代號。
+#[tauri::command]
+async fn chart_key(source: String) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let chart = mai_motion_core::read_chart(String::new(), &source).chart;
+        chart.map(|chart| mai_motion_core::chart_key(&chart))
+    })
+    .await
+    .map_err(|error| format!("認不出這張譜：{error}"))
+}
+
+/// 載入手順檔裡存好的分析，不用重算。
+#[tauri::command]
+async fn open_result(
+    request_id: String,
+    source: String,
+    result: StoredResult,
+    config: SolverConfig,
+) -> Result<AnalyzeResponse, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        mai_motion_core::open_result(request_id, &source, &result, &config)
+    })
+    .await
+    .map_err(|error| format!("打不開這份結果：{error}"))
+}
+
 /// 標註預填分組：只解析譜面（不求解），回傳擬人切法的自動分組，每組是音符穩定鍵，依時間排序。
 #[tauri::command]
 async fn chart_auto_groups(source: String, first_seconds: f64) -> Result<Vec<Vec<String>>, String> {
@@ -137,6 +172,14 @@ async fn chart_auto_groups(source: String, first_seconds: f64) -> Result<Vec<Vec
 #[tauri::command]
 async fn follow_edit(request: FollowRequest) -> Result<Vec<String>, String> {
     tauri::async_runtime::spawn_blocking(move || mai_motion_core::follow_edit(&request))
+        .await
+        .map_err(|e| format!("計算失敗：{e}"))?
+}
+
+/// 目前的手有哪些地方模型沒把握，提醒人先檢查。和 follow_edit 一樣只重算機率。
+#[tauri::command]
+async fn doubtful_spots(request: DoubtRequest) -> Result<Vec<Vec<String>>, String> {
+    tauri::async_runtime::spawn_blocking(move || mai_motion_core::doubtful_spots(&request))
         .await
         .map_err(|e| format!("計算失敗：{e}"))?
 }
@@ -454,8 +497,12 @@ fn main() {
             evaluate_annotation,
             cancel_analysis,
             chart_note_keys,
+            read_chart,
+            chart_key,
+            open_result,
             chart_auto_groups,
             follow_edit,
+            doubtful_spots,
             save_text_file,
             save_text_in_dir,
             app_distribution,

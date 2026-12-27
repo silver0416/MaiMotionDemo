@@ -1379,6 +1379,69 @@ pub fn follow_edit(request: &FollowRequest) -> Result<Vec<String>, String> {
         .collect())
 }
 
+// ---- 沒把握的地方：模型對目前這隻手不到 `SURE` 把握的步驟，提醒人先檢查 ----
+
+/// 問哪些地方沒把握。兩份手都和 `outlook.steps` 一一對應，沒有的是 null。
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DoubtRequest {
+    pub outlook: HandOutlook,
+    /// 真人確認過的手。其他步驟會照這些手重算，所以確認了關鍵的一步，附近常常就跟著有把握了。
+    pub known: Vec<Option<Hand>>,
+    /// 目前的手。
+    pub hands: Vec<Option<Hand>>,
+}
+
+/// 對目前的手不到這個把握，就算沒把握。用沒訓練過的 90 首標過的譜面模擬，照這個標準檢查，每首大約看
+/// 31 步，選錯的手從 12 步減到 2.3 步（0.9 時看 22 步、剩 4 步）。
+const SURE: f64 = 0.95;
+/// 兩個沒把握的步驟相隔不超過這麼多步，就算同一處。
+const SPOT_GAP: usize = 4;
+
+/// 目前的手有哪些地方沒把握。每一處列出沒把握的那幾步（`outlook.steps` 裡的名稱），依時間排；
+/// 確認過的步驟不會再列出來。
+pub fn doubtful_spots(request: &DoubtRequest) -> Result<Vec<Vec<String>>, String> {
+    let steps = &request.outlook.steps;
+    let sure = confidence(request)?;
+    let mut spots: Vec<Vec<String>> = Vec::new();
+    let mut last = 0;
+    for i in (0..steps.len()).filter(|&i| sure[i].is_some_and(|p| p < SURE)) {
+        let step = steps[i].clone();
+        match spots.last_mut() {
+            Some(spot) if i - last <= SPOT_GAP => spot.push(step),
+            _ => spots.push(vec![step]),
+        }
+        last = i;
+    }
+    Ok(spots)
+}
+
+/// 模型對每一步目前的手有幾成把握；確認過的、沒有手的步驟是 None。
+pub fn confidence(request: &DoubtRequest) -> Result<Vec<Option<f64>>, String> {
+    let DoubtRequest {
+        outlook,
+        known,
+        hands,
+    } = request;
+    let scores = unpack(&outlook.scores).ok_or("分數的格式不對")?;
+    let n = outlook.steps.len();
+    if [scores.len(), known.len(), hands.len()] != [n; 3] {
+        return Err(format!(
+            "步驟有 {n} 個，但分數有 {} 步、手有 {}／{} 個",
+            scores.len(),
+            known.len(),
+            hands.len()
+        ));
+    }
+    let right = right_probability_given(&scores, known);
+    let sure = |i: usize| match (known[i], hands[i]) {
+        (None, Some(Hand::R)) => Some(right[i]),
+        (None, Some(Hand::L)) => Some(1.0 - right[i]),
+        _ => None,
+    };
+    Ok((0..n).map(sure).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1514,6 +1577,64 @@ mod tests {
         assert!(follow("R.R...", "L.R...", "...LRL").is_empty());
         // 沒有手的步驟、不在 drafts 裡的步驟不會出現在結果裡
         assert_eq!(follow("R.....", "L.....", "..R..."), ["n2:hand"]);
+    }
+
+    fn doubts(outlook: &HandOutlook, known: &str, now: &str) -> Vec<Vec<String>> {
+        doubtful_spots(&DoubtRequest {
+            outlook: outlook.clone(),
+            known: hands(known),
+            hands: hands(now),
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn confirming_one_step_settles_the_rest_of_the_spot() {
+        // 只知道要左右輪流、不知道從哪隻手開始：每一步都沒把握，連在一起算一處
+        let all = ["n0:hand", "n1:hand", "n2:hand", "n3:hand", "n4:hand"];
+        let outlook = alternating(5);
+        assert_eq!(doubts(&outlook, ".....", "RLRLR"), [all]);
+        // 確認第一步是右手：後面跟著確定，整處都不用再看
+        assert!(doubts(&outlook, "R....", "RLRLR").is_empty());
+        // 第一步其實是左手：後面全部和它不合，確認過的那一步不再列出來
+        assert_eq!(doubts(&outlook, "L....", "LLRLR"), [&all[1..]]);
+    }
+
+    #[test]
+    fn under_95_percent_is_doubtful() {
+        // 2.9 分是 94.8% 的把握，3.0 分是 95.3%
+        let outlook = HandOutlook {
+            steps: vec!["n0:hand".into(), "n1:hand".into()],
+            scores: pack(&[[2.9; COMBOS], [3.0; COMBOS]]),
+            flip_at: 0.6,
+        };
+        assert_eq!(doubts(&outlook, "..", "RR"), [["n0:hand"]]);
+    }
+
+    #[test]
+    fn nearby_doubts_make_one_spot() {
+        // 只有第 2、6、11 步分不出左右，其他一定是右手
+        let n = 14;
+        let rows: Vec<[f32; COMBOS]> = (0..n)
+            .map(|i| [if [2, 6, 11].contains(&i) { 0.0 } else { 9.0 }; COMBOS])
+            .collect();
+        let outlook = HandOutlook {
+            steps: (0..n).map(|i| format!("n{i}:hand")).collect(),
+            scores: pack(&rows),
+            flip_at: 0.6,
+        };
+        let (none, right) = (".".repeat(n), "R".repeat(n));
+        let want = [vec!["n2:hand", "n6:hand"], vec!["n11:hand"]];
+        assert_eq!(doubts(&outlook, &none, &right), want);
+        // 沒有手的步驟不列；用了很不可能的那隻手也算沒把握
+        assert_eq!(doubts(&outlook, &none, "RR.RRR.RRRR.RL"), [["n13:hand"]]);
+        // 份數對不上時不猜
+        let request = DoubtRequest {
+            outlook,
+            known: hands("..."),
+            hands: hands(&right),
+        };
+        assert!(doubtful_spots(&request).is_err());
     }
 
     #[test]

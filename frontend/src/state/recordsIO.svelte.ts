@@ -37,8 +37,8 @@ export interface ExportResult {
   unordered: number;
 }
 
-/** 把這些紀錄（依傳入順序）打包成一個整包標註檔。 */
-export async function exportRecords(ids: string[]): Promise<ExportResult | null> {
+/** 把這些紀錄（依傳入順序）打包成一個整包標註檔；標記指示檔匯出時帶 task，檔名和資料夾用它的名稱。 */
+export async function exportRecords(ids: string[], task?: Bundle['task']): Promise<ExportResult | null> {
   annotation.flush();
   const list = ids.map((id) => records.get(id)).filter((record): record is ChartRecord => record !== null);
   if (list.length === 0) return null;
@@ -53,7 +53,7 @@ export async function exportRecords(ids: string[]): Promise<ExportResult | null>
     if (!Object.values(draft.notes).some(isHumanLabeled)) unlabeled += 1;
     const keys = await noteKeys(snapshot);
     if (!keys) unordered += 1;
-    const folder = records.folderById(snapshot.folder)?.name;
+    const folder = task?.title ?? records.folderById(snapshot.folder)?.name;
     const tags = snapshot.tags ?? [];
     for (const tag of tags) used.add(tag);
     items.push({
@@ -80,13 +80,15 @@ export async function exportRecords(ids: string[]): Promise<ExportResult | null>
     version: BUNDLE_VERSION,
     exportedAt: new Date().toISOString(),
     app: await appVersion(),
+    ...(task ? { task } : {}),
     tags: records.tags.filter((tag) => used.has(tag.name)).map((tag) => ({ ...tag })),
     items,
   };
-  // 檔名：只有一份用它的標題；全部在同一個資料夾用資料夾名稱。
+  // 檔名：指示檔用它的名稱；只有一份用它的標題；全部在同一個資料夾用資料夾名稱。
   const folders = new Set(list.map((record) => record.folder ?? ''));
-  const base =
-    list.length === 1
+  const base = task
+    ? task.title
+    : list.length === 1
       ? recordTitle(list[0])
       : folders.size === 1 && list[0].folder
         ? (records.folderById(list[0].folder)?.name ?? 'records')

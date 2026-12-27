@@ -1,9 +1,10 @@
 //! Temoto 模型：Rust 推論必須與 PyTorch 一致，整條流程的結果動作上做得到。
-use mai_motion_core::scoring_v3::{variant_tuning, with_tuning, TuningV3, V3_VARIANTS};
+use mai_motion_core::scoring_v3::{variant_tuning, with_tuning, V3_VARIANTS};
 use mai_motion_core::shape::{right_probability, ShapeInput, ShapeModel};
 use mai_motion_core::temoto::{features, TemotoModel, MODEL_IDS};
 use mai_motion_core::*;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::LazyLock;
 
 const CHART: &str = include_str!("charts/speed_first_full.txt");
 
@@ -18,12 +19,31 @@ fn request(ml: Option<&str>) -> AnalyzeRequest {
     }
 }
 
-/// 參考檔的輸入是 2026-12-21 以前的 V3 手順：那時整首要放寬 Hold 才解得出來時，全曲的 Hold 都可以
-/// 提早放手，和打開 holdEarlyRelease 的解相同。
-fn reference_input() -> AnalyzeRequest {
+/// 參考機率算出來時求解器給的手順（charts/speed_first_hands.json：每顆音符兩個字，接觸的手與滑行的
+/// 手）。推論照存下來的手順比對，求解器之後改了手順也不受影響。
+fn reference_solution(chart: &Chart, name: &str) -> Solution {
+    let table: serde_json::Value =
+        serde_json::from_str(include_str!("charts/speed_first_hands.json")).unwrap();
+    let hands = table[name].as_str().unwrap().as_bytes();
+    assert_eq!(hands.len(), 2 * chart.notes.len());
     let mut request = request(None);
-    request.solver_config.hold_early_release = true;
-    request
+    request.source = "(120){4}1,E".into();
+    let mut solution = analyze_chart(request).solutions.remove(0);
+    solution.assignments.clear();
+    for (note, hands) in chart.notes.iter().zip(hands.chunks(2)) {
+        for (part, hand) in ["contact", "slide"].into_iter().zip(hands) {
+            if *hand != b'-' {
+                solution.assignments.push(Assignment {
+                    note_id: note.id.clone(),
+                    part: part.into(),
+                    hand: if *hand == b'R' { Hand::R } else { Hand::L },
+                    start_seconds: note.time_seconds,
+                    end_seconds: note.end_seconds,
+                });
+            }
+        }
+    }
+    solution
 }
 
 #[test]
@@ -127,21 +147,14 @@ fn moegi_keeps_asagi_as_its_first_stage() {
 /// 萌黄第二段的輸入，和 `solve_with_outlook` 裡做的一樣：浅葱各成員的把握，加上浅葱重新求解後的手。
 fn second_stage() -> (Chart, ShapeInput, &'static ShapeModel) {
     let asagi = TemotoModel::builtin("temoto-2-asagi").unwrap();
-    let solve = |ml: Option<&str>| {
-        let mut request = request(ml);
-        request.solver_config.stair_flow = true;
-        analyze_chart(request)
-    };
     let chart = parse_chart(CHART, 0.0).unwrap().chart;
     let (order, members) = with_tuning(asagi.tuning().unwrap(), || {
-        let input = features(&chart, solve(None).solutions.first());
+        let input = features(&chart, Some(&reference_solution(&chart, "asagiBase")));
         let members = asagi.predict_members(&input);
         (input.order, members)
     });
-    let corrected = solve(Some("temoto-2-asagi"));
-    let json = serde_json::to_value(&corrected).unwrap();
-    assert!(json.get("handOutlook").is_none(), "只有萌黄附上換手的依據");
-    let picture = ShapeInput::new(&chart, &corrected.solutions[0], &order, &members);
+    let corrected = reference_solution(&chart, "asagi");
+    let picture = ShapeInput::new(&chart, &corrected, &order, &members);
     let shape = TemotoModel::builtin("temoto-3-moegi")
         .unwrap()
         .shape()
@@ -178,17 +191,16 @@ fn second_stage_matches_pytorch() {
     assert!(shape.scores(&picture, Some(&stop)).is_none());
 }
 
-/// 萌黄的結果附上每一步換手的依據，標注頁改了一顆就能算出後面哪些要跟著換；其他模型不附。
-#[test]
-fn moegi_result_carries_what_following_edits_needs() {
+static MOEGI: LazyLock<AnalyzeResponse> = LazyLock::new(|| {
     let mut moegi = request(Some("temoto-3-moegi"));
     moegi.solver_config.stair_flow = true;
-    let response = analyze_chart(moegi);
-    let json = serde_json::to_value(&response).unwrap();
-    let outlook = response.hand_outlook.unwrap();
-    assert_eq!(json["handOutlook"]["flipAt"], 0.6);
-    // 每一步目前的手：接觸與滑行都有，一步不缺
-    let assignments = &response.solutions[0].assignments;
+    analyze_chart(moegi)
+});
+
+/// 萌黄的結果附上的換手依據，和最佳方案每一步的手：接觸與滑行都有，一步不缺。
+fn moegi_hands() -> (HandOutlook, Vec<Option<Hand>>) {
+    let outlook = MOEGI.hand_outlook.clone().unwrap();
+    let assignments = &MOEGI.solutions[0].assignments;
     let hands: Vec<Option<Hand>> = outlook
         .steps
         .iter()
@@ -200,6 +212,20 @@ fn moegi_result_carries_what_following_edits_needs() {
         })
         .collect();
     assert!(hands.iter().all(Option::is_some));
+    (outlook, hands)
+}
+
+/// 萌黄的結果附上每一步換手的依據，標注頁改了一顆就能算出後面哪些要跟著換；其他模型不附。
+#[test]
+fn moegi_result_carries_what_following_edits_needs() {
+    let json = serde_json::to_value(&*MOEGI).unwrap();
+    assert_eq!(json["handOutlook"]["flipAt"], 0.6);
+    let mut asagi = request(Some("temoto-2-asagi"));
+    asagi.source = "(120){4}1,2,3,4,E".into();
+    let json = serde_json::to_value(analyze_chart(asagi)).unwrap();
+    assert_eq!(json["status"], "ok");
+    assert!(json.get("handOutlook").is_none(), "只有萌黄附上換手的依據");
+    let (outlook, hands) = moegi_hands();
 
     // 一步一步換成另一隻手，前面的都當成確認過：跟著換的只會是還沒確認的，結果固定
     let other = |hand: Option<Hand>| hand.map(|h| if h == Hand::L { Hand::R } else { Hand::L });
@@ -221,6 +247,38 @@ fn moegi_result_carries_what_following_edits_needs() {
         followed += steps.len();
     }
     assert!(followed > 0);
+}
+
+/// 沒把握的地方只佔一小部分，而且確認一步之後會照著重算：全部看完需要確認的步數比一開始列出來的少。
+#[test]
+fn moegi_doubts_settle_as_steps_are_confirmed() {
+    let (outlook, hands) = moegi_hands();
+    let ask = |known: &[Option<Hand>]| {
+        let request = DoubtRequest {
+            outlook: outlook.clone(),
+            known: known.to_vec(),
+            hands: hands.clone(),
+        };
+        let spots = doubtful_spots(&request).unwrap();
+        let place = |s: &String| outlook.steps.iter().position(|step| step == s).unwrap();
+        let places = |spot: &Vec<String>| spot.iter().map(place).collect::<Vec<_>>();
+        spots.iter().map(places).collect::<Vec<_>>()
+    };
+    let mut known = vec![None; hands.len()];
+    let spots = ask(&known);
+    let listed = spots.concat();
+    assert!(!listed.is_empty() && listed.len() * 5 < hands.len());
+    assert!(listed.is_sorted_by(|a, b| a < b));
+    // 不同處之間至少隔開 5 步
+    assert!(spots.windows(2).all(|w| w[1][0] - w[0][w[0].len() - 1] > 4));
+
+    let mut checked = 0;
+    while let Some(&step) = ask(&known).concat().first() {
+        assert!(known[step].is_none(), "確認過的不能再列");
+        known[step] = hands[step];
+        checked += 1;
+    }
+    assert!(checked < listed.len(), "{checked}／{}", listed.len());
 }
 
 /// 提醒文字裡的基座名稱照模型附帶的權重，不是一律寫 V3。
@@ -248,7 +306,8 @@ fn base_label_follows_model_tuning() {
 }
 
 /// 分組架構（ruri）：參考機率由 J:\MaiMotionML\g1\export_group.py --ref 以同一組 f16 權重算出。
-/// 參考的輸入是模型附帶的 V3.2 權重下的手順與自動分組；這首超過一個推論視窗，切段也一起比對。
+/// 參考的輸入是模型附帶的 V3.2 權重下的手順（存在 speed_first_hands.json）與自動分組；這首超過一個
+/// 推論視窗，切段也一起比對。
 #[test]
 fn group_inference_matches_pytorch() {
     let reference: serde_json::Value =
@@ -257,8 +316,7 @@ fn group_inference_matches_pytorch() {
     let model = TemotoModel::builtin("temoto-1-ruri").unwrap();
     let chart = parse_chart(CHART, 0.0).unwrap().chart;
     let input = with_tuning(model.tuning().unwrap(), || {
-        let v3 = analyze_chart(reference_input());
-        features(&chart, v3.solutions.first())
+        features(&chart, Some(&reference_solution(&chart, "ruri")))
     });
     let keys: Vec<&str> = input
         .order
@@ -293,18 +351,13 @@ fn group_inference_matches_pytorch() {
 }
 
 /// 參考機率由訓練程式以同一組 f16 權重算出（J:\MaiMotionML\export_model.py --ref）。
-/// 參考的輸入是當時的 V3 手順（還沒有自動分組），所以這裡關掉 groupAuto 重現同一份輸入。
+/// 參考的輸入是當時的 V3 手順（還沒有自動分組），存在 speed_first_hands.json。
 #[test]
 fn inference_matches_pytorch() {
     let reference: serde_json::Value =
         serde_json::from_str(include_str!("charts/temoto_tokiwa_speed_first_ref.json")).unwrap();
     let chart = parse_chart(CHART, 0.0).unwrap().chart;
-    let then: &'static TuningV3 = Box::leak(Box::new(TuningV3 {
-        group_auto: 0.0,
-        ..TuningV3::default()
-    }));
-    let v3 = with_tuning(then, || analyze_chart(reference_input()));
-    let input = features(&chart, v3.solutions.first());
+    let input = features(&chart, Some(&reference_solution(&chart, "tokiwa")));
     let keys: Vec<&str> = input
         .order
         .iter()

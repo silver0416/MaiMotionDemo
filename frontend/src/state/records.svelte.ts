@@ -88,6 +88,8 @@ export interface ChartRecord {
   folder?: string;
   /** 標籤名稱（顏色在 Records.tags），依加入順序。 */
   tags?: string[];
+  /** 標記指示檔的曲目才有（見 GuestRecords）：只能標這些步驟，一段一組。 */
+  sections?: string[][];
   // 最後開啟時間不放在紀錄裡（2026-12-09 起），見 Records.opened。
 }
 
@@ -313,6 +315,15 @@ export function recordSearchText(record: ChartRecord): string {
     .toLowerCase();
 }
 
+/**
+ * 開得起來、但不在譜面紀錄清單裡的紀錄：標記指示檔的曲目（state/labelTask.svelte.ts）。
+ * 標注、時間軸標籤與影片同步照常使用，存到自己的地方，不會出現在清單、也不會跟著雲端同步。
+ */
+export interface GuestRecords {
+  get(id: string): ChartRecord | null;
+  save(id: string, changes: Pick<ChartRecord, 'annotation' | 'markers'>): void;
+}
+
 export interface AddOptions {
   name?: string;
   majdata?: MajdataOrigin;
@@ -337,6 +348,9 @@ export class Records {
   /** 各紀錄最後開啟的時間（排序「最近開啟」用），只存在本機；見 OPENED_KEY。 */
   opened = $state<Record<string, number>>({});
 
+  /** 不在清單裡的紀錄；由 labelTask 接上來。 */
+  guest: GuestRecords | null = null;
+
   /** 目前開啟的紀錄；切換時記下開啟時間。 */
   get activeId(): string | null {
     return this.#activeId;
@@ -344,7 +358,7 @@ export class Records {
 
   set activeId(id: string | null) {
     this.#activeId = id;
-    if (id) {
+    if (id && !this.guest?.get(id)) {
       this.opened[id] = Date.now();
       this.#saveOpened();
     }
@@ -447,7 +461,7 @@ export class Records {
 
   get(id: string | null): ChartRecord | null {
     if (!id) return null;
-    return this.items.find((item) => item.id === id) ?? null;
+    return this.items.find((item) => item.id === id) ?? this.guest?.get(id) ?? null;
   }
 
   get active(): ChartRecord | null {
@@ -749,7 +763,10 @@ export class Records {
   /** 取代某筆紀錄的真人手順標註並寫回資料庫。 */
   setAnnotation(id: string, annotation: AnnotationDraft): void {
     const index = this.items.findIndex((item) => item.id === id);
-    if (index < 0) return;
+    if (index < 0) {
+      this.guest?.save(id, { annotation });
+      return;
+    }
     const next = { ...this.items[index], annotation };
     this.items[index] = next;
     void dbPut(STORE_RECORDS, $state.snapshot(next));
@@ -758,8 +775,11 @@ export class Records {
   /** 取代某筆紀錄的時間軸標籤並寫回資料庫。 */
   setMarkers(id: string, markers: TimelineMarker[]): void {
     const index = this.items.findIndex((item) => item.id === id);
-    if (index < 0) return;
     const sorted = [...markers].sort((a, b) => a.time - b.time);
+    if (index < 0) {
+      this.guest?.save(id, { markers: sorted });
+      return;
+    }
     const next = { ...this.items[index], markers: sorted };
     this.items[index] = next;
     void dbPut(STORE_RECORDS, $state.snapshot(next));

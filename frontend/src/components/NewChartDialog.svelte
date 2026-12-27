@@ -17,7 +17,8 @@
   import { annotation, checkSource } from '../state/annotation.svelte';
   import { parseImport } from '../lib/bundle';
   import { importRequest, parseImportTexts } from '../state/recordsIO.svelte';
-  import { chartDraftRequest } from '../state/dropImport.svelte';
+  import { chartDraftRequest, takePacks, takeTasks } from '../state/dropImport.svelte';
+  import { isPackFile } from '../state/resultPacks.svelte';
   import { errorLog } from '../state/errorLog.svelte';
   import { session } from '../state/session.svelte';
   import { toasts } from '../state/toasts.svelte';
@@ -291,7 +292,7 @@
     open = false;
   }
 
-  // 開啟標記檔（可多選，整包或單份都可以）：交給匯入視窗確認。
+  // 開啟標記檔（可多選，整包或單份都可以）：交給匯入視窗確認；標記指示檔直接打開，手順檔直接匯入。
   let fileInput = $state<HTMLInputElement | null>(null);
 
   async function pickFiles(event: Event) {
@@ -299,14 +300,23 @@
     const files = [...(input.files ?? [])];
     input.value = '';
     if (files.length === 0) return;
-    const texts = await Promise.all(files.map(async (file) => ({ name: file.name, text: await file.text() })));
-    const { items, tags, errors } = parseImportTexts(texts);
-    if (items.length === 0) {
-      toasts.show({ id: 'records-import', tone: 'error', title: '沒有可匯入的標記檔', body: errors.join('；') });
-      return;
+    const others = files.filter((file) => !isPackFile(file));
+    const texts = await Promise.all(others.map(async (file) => ({ name: file.name, text: await file.text() })));
+    const tasks = await takeTasks(texts);
+    const { items, tags, errors: problems } = parseImportTexts(tasks.rest);
+    const results = await takePacks(files.filter(isPackFile));
+    const errors = [...tasks.errors, ...results.errors, ...problems];
+    const placed = tasks.added + results.added;
+    if (items.length > 0 || placed > 0) open = false;
+    if (items.length > 0) importRequest.show(items, tags, errors);
+    else if (errors.length > 0) {
+      toasts.show({
+        id: 'records-import',
+        tone: placed > 0 ? 'warn' : 'error',
+        title: placed > 0 ? `${errors.length} 項沒有匯入` : '沒有可匯入的標記檔',
+        body: errors.join('；'),
+      });
     }
-    open = false;
-    importRequest.show(items, tags, errors);
   }
 
   function locate(diagnostic: Diagnostic) {
@@ -538,7 +548,7 @@
       <input
         class="sr-only"
         type="file"
-        accept=".json,application/json"
+        accept=".json,.zip,application/json,application/zip"
         multiple
         bind:this={fileInput}
         onchange={pickFiles}

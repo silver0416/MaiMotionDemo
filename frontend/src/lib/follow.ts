@@ -17,7 +17,7 @@ export interface FollowRow {
 }
 
 /** 這一步的手；還沒標、兩手一起滑（L+R）時是 null。 */
-export function stepHand(mark: NoteAnnotation | undefined, part: StepPart): Hand | null {
+export function stepHand(mark: Pick<NoteAnnotation, 'hand' | 'track'> | undefined, part: StepPart): Hand | null {
   const hand = part === 'hand' ? mark?.hand : mark?.track;
   return hand === 'L' || hand === 'R' ? hand : null;
 }

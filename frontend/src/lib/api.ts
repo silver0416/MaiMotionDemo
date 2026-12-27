@@ -8,6 +8,7 @@ import type {
   AppDistribution,
   AppPackage,
   ChartSearchPayload,
+  DoubtRequest,
   DownloadedUpdate,
   FollowRequest,
   PreviousVersion,
@@ -16,6 +17,7 @@ import type {
   PluginInfo,
   PluginPanel,
   PluginRunResult,
+  SolverConfig,
   UpdateAsset,
   UpdateInfo,
   WikiChartPayload,
@@ -60,6 +62,32 @@ export async function chartNoteKeys(source: string): Promise<string[]> {
   return await invoke<string[]>('chart_note_keys', { source });
 }
 
+/**
+ * 標記指示檔的曲目：只讀譜、不求解，回應裡沒有任何方案，標記者看不到模型的手。
+ * 很快就好，不會取消進行中的分析。
+ */
+export async function readChart(requestId: string, source: string): Promise<AnalyzeResponse> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  return await invoke<AnalyzeResponse>('read_chart', { requestId, source });
+}
+
+/** 譜面內容的代號，用來在匯入的手順檔裡找這張譜；譜面讀不過時是 null。 */
+export async function chartKey(source: string): Promise<string | null> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  return await invoke<string | null>('chart_key', { source });
+}
+
+/** 載入手順檔裡存好的分析，不用重算。result 是檔案裡的原樣，由核心還原；回應和 analyzeChart 一樣。 */
+export async function openResult(
+  requestId: string,
+  source: string,
+  result: unknown,
+  config: SolverConfig,
+): Promise<AnalyzeResponse> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  return await invoke<AnalyzeResponse>('open_result', { requestId, source, result, config });
+}
+
 /** 標註預填分組：Rust 以擬人切法切出的自動分組，每組是音符穩定鍵（依時間排序）。只解析譜面，不求解。 */
 export async function chartAutoGroups(source: string, firstSeconds: number): Promise<string[][]> {
   const { invoke } = await import('@tauri-apps/api/core');
@@ -73,6 +101,15 @@ export async function chartAutoGroups(source: string, firstSeconds: number): Pro
 export async function followEdit(request: FollowRequest): Promise<string[]> {
   const { invoke } = await import('@tauri-apps/api/core');
   return await invoke<string[]>('follow_edit', { request });
+}
+
+/**
+ * 目前的手有哪些地方模型沒把握：每一處列出沒把握的步驟（outlook.steps 裡的名稱），依時間排。
+ * 和 followEdit 一樣只重算機率、不求解。
+ */
+export async function doubtfulSpots(request: DoubtRequest): Promise<string[][]> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  return await invoke<string[][]>('doubtful_spots', { request });
 }
 
 /** 經由 Rust 搜尋 Majdata；前端不直接連線外部網站。失敗時 reject 可讀的字串。 */
@@ -289,13 +326,14 @@ export const pluginApi = {
   async run(
     id: string,
     action: string,
-    options: { savePath?: string; selection?: string[] } = {},
+    options: { savePath?: string; openPath?: string; selection?: string[] } = {},
   ): Promise<PluginRunResult> {
     const { invoke } = await import('@tauri-apps/api/core');
     return await invoke<PluginRunResult>('plugin_run', {
       id,
       action,
       savePath: options.savePath ?? null,
+      openPath: options.openPath ?? null,
       selection: options.selection ?? null,
     });
   },

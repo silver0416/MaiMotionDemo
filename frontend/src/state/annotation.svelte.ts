@@ -1,6 +1,7 @@
 // 真人手順標註的編輯狀態：跟著目前開啟的譜面紀錄，改動後自動寫回紀錄。
 
-import { CANCELLED, appVersion, evaluateAnnotation, followEdit, nextRequestId } from '../lib/api';
+import { untrack } from 'svelte';
+import { CANCELLED, appVersion, doubtfulSpots, evaluateAnnotation, followEdit, nextRequestId } from '../lib/api';
 import {
   type AnnotationBranch,
   type AnnotationDraft,
@@ -33,6 +34,7 @@ import {
   partHands,
   pickRoute,
   prefilledParts,
+  progress,
   routeBranches,
   routeLineAt,
   routeMarks,
@@ -51,6 +53,7 @@ import {
 } from '../lib/annotation';
 import { configEquals, projectConfig, withScoring, type ScoringChoice } from '../lib/contract';
 import { STORE_EVALUATIONS, dbDeleteKeys, dbGetAllByIndex, dbPut, hashText, quickHash, stableJson } from '../lib/db';
+import { doubtRequest } from '../lib/doubt';
 import { followRequest, stepHand } from '../lib/follow';
 import { onPrefChange, readPref, writePref } from '../lib/prefs';
 import type { AnnotateShortcut } from '../lib/shortcuts';
@@ -61,6 +64,7 @@ import type {
   EvaluateResponse,
   Hand,
   HandAnnotation,
+  HandOutlook,
   HandoverMark,
   Note,
   NoteAnnotation,
@@ -76,6 +80,7 @@ import { toasts } from './toasts.svelte';
 
 const SAVE_DELAY = 400;
 const FOLLOW_TOAST = 'annotation-follow';
+const DOUBT_TOAST = 'annotation-doubt';
 
 /** 因為前面改了手而跟著換的一步：在哪條線、哪顆的哪個部分，換成哪隻手。 */
 interface FollowedStep {
@@ -100,7 +105,7 @@ function alternateHandovers(list: HandoverMark[], first: Hand): HandoverMark[] {
     });
 }
 
-export type ListFilter = 'all' | 'todo' | 'prefilled' | 'diff' | 'memo' | 'unsure';
+export type ListFilter = 'all' | 'todo' | 'prefilled' | 'doubt' | 'diff' | 'memo' | 'unsure';
 
 /** 標註的一步：一般音符只有一步；有起點的 Slide 分成起點觸碰與開始滑行兩步。 */
 export type { StepPart };
@@ -221,6 +226,16 @@ export class AnnotationStore {
     new Set(this.#follows.filter((item) => this.#draftHand(item) === item.hand).map((item) => item.key)),
   );
   filter = $state<ListFilter>('all');
+  /**
+   * 標記指示檔的曲目只能標指定的步驟：步驟名稱（`<音符穩定鍵>:hand|track`）→ 第幾段；一般紀錄是 null。
+   * 清單、進度、上一步／下一步與寫入都只看這些步驟。
+   */
+  scope = $state.raw<ReadonlyMap<string, number> | null>(null);
+  /** 指定的步驟都標完、還要往下走時呼叫：開指示檔的下一首並回傳 true；auto 是標完自動往下跳的。 */
+  onScopeDone: (auto: boolean) => boolean = () => false;
+  /** 模型沒把握、還沒確認的步驟 key；標注分頁開著時才會更新（見 watchDoubts）。 */
+  doubtful = $state.raw<ReadonlySet<string>>(new Set());
+  #doubtToken = 0;
 
   /** 目前紀錄的比對暫存，以 slot 為鍵（見 StoredEvaluation）；比對結果、進度與錯誤的 getter 在檔尾。 */
   #evaluations = $state.raw<Record<string, StoredEvaluation>>({});
@@ -248,15 +263,12 @@ export class AnnotationStore {
     [...session.notes].sort((a, b) => a.timeSeconds - b.timeSeconds || Number(a.id.slice(1)) - Number(b.id.slice(1))),
   );
 
-  /** 依時間排序的標註步驟。 */
+  /** 依時間排序的標註步驟；標記指示檔的曲目只有指定的那些。 */
   steps = $derived.by<Step[]>(() => {
     const out: (Step & { order: number })[] = [];
     this.ordered.forEach((note, order) => {
-      const need = neededParts(note);
-      if (need.hand) out.push({ key: `${note.id}:hand`, note, part: 'hand', time: note.timeSeconds, order });
-      if (need.track) {
-        const time = stepTime(note, 'track');
-        out.push({ key: `${note.id}:track`, note, part: 'track', time, order });
+      for (const part of this.partsOf(note)) {
+        out.push({ key: `${note.id}:${part}`, note, part, time: stepTime(note, part), order });
       }
     });
     out.sort((a, b) => a.time - b.time || a.order - b.order || (a.part === 'hand' ? -1 : 1));
@@ -264,6 +276,17 @@ export class AnnotationStore {
   });
 
   #stepIndex = $derived(new Map(this.steps.map((step, index) => [step.key, index])));
+
+  /** 標注進度：一般紀錄以顆計；標記指示檔的曲目只算指定的步驟。 */
+  stats = $derived.by(() => {
+    if (!this.scope) return progress(this.routed, this.ordered);
+    const marks = this.steps.map((step) => ({ step, mark: this.stepMark(step) }));
+    return {
+      done: marks.filter(({ step, mark }) => isStepDone(step, mark)).length,
+      total: marks.length,
+      prefilled: marks.filter(({ step, mark }) => isPrefilledPart(mark, step.part)).length,
+    };
+  });
 
   /** 目前選到的是這顆音符的哪一步；選到別顆音符時回到它的第一步。 */
   #part = $state<{ noteId: string; part: StepPart } | null>(null);
@@ -296,6 +319,11 @@ export class AnnotationStore {
     this.groupStart = null;
     this.endPicking();
     this.#follows = [];
+    this.doubtful = new Set();
+    this.scope = record?.sections
+      ? new Map(record.sections.flatMap((steps, index) => steps.map((step) => [step, index] as const)))
+      : null;
+    if (this.scope) this.filter = 'all';
     this.draft = (record && cleanDraft(record.annotation)) ?? emptyDraft(record ? recordTitle(record) : '');
     if (record && !this.draft.title) this.draft.title = recordTitle(record);
     this.#saved = $state.snapshot(this.draft) as AnnotationDraft;
@@ -568,10 +596,25 @@ export class AnnotationStore {
     return composeMark(note, (part) => stepSource(this.draft, picks, note, part));
   }
 
-  /** 這顆音符需要的步驟。 */
-  #parts(note: Note): StepPart[] {
+  /** 這顆音符要標的步驟；標記指示檔的曲目只有指定的那些。 */
+  partsOf(note: Note): StepPart[] {
     const need = neededParts(note);
-    return [...(need.hand ? (['hand'] as const) : []), ...(need.track ? (['track'] as const) : [])];
+    return (['hand', 'track'] as const).filter((part) => need[part] && this.inScope(note, part));
+  }
+
+  /** 這一步可以標：一般紀錄都可以，標記指示檔的曲目只有指定的步驟。 */
+  inScope(note: Note, part: StepPart): boolean {
+    return !this.scope || this.scope.has(`${note.key}:${part}`);
+  }
+
+  /** 這一步在標記指示檔的第幾段（從 0 起）；一般紀錄是 null。 */
+  sectionOf(step: { note: Note; part: StepPart } | null): number | null {
+    return (step && this.scope?.get(`${step.note.key}:${step.part}`)) ?? null;
+  }
+
+  /** 標記指示檔的這一段，每一步都標了。 */
+  sectionDone(section: number): boolean {
+    return this.steps.every((step) => this.sectionOf(step) !== section || isStepDone(step, this.stepMark(step)));
   }
 
   /**
@@ -608,14 +651,20 @@ export class AnnotationStore {
   /**
    * 修改一顆的標註：parts 是這次動到的步驟，只有它們寫回去並算有人確認過（其他步驟的預填照舊）。
    * 內容清空時移除整筆。起點與滑行分屬不同的線時，各步寫回自己的線。
+   * allowed 是可以寫的步驟：標記指示檔沒指定的步驟不寫。
    */
-  #edit(note: Note, parts: StepPart[], change: (mark: NoteAnnotation) => void): void {
+  #edit(
+    note: Note,
+    parts: StepPart[],
+    change: (mark: NoteAnnotation) => void,
+    allowed: StepPart[] = this.partsOf(note),
+  ): void {
     if (!note.key) return;
     const current = this.mark(note);
     const next: NoteAnnotation = current ? { ...current } : { key: note.key };
     change(next);
     const byLine = new Map<string, StepPart[]>();
-    for (const part of this.#parts(note)) {
+    for (const part of allowed) {
       if (!parts.includes(part)) continue;
       const line = this.lineOfStep(note, part);
       byLine.set(line, [...(byLine.get(line) ?? []), part]);
@@ -642,8 +691,11 @@ export class AnnotationStore {
       const was = before[index];
       if (was && after[index] && after[index] !== was) swapped.set(`${note.id}:${part}`, was);
     });
-    if (swapped.size > 0) void this.#followEdit(swapped);
+    if (swapped.size > 0) this.#following = this.#followEdit(swapped);
   }
+
+  /** 最近一次動態預填；算好、換完手才會完成。 */
+  #following: Promise<void> = Promise.resolve();
 
   /** 問核心後面哪些預填該跟著換手，照著換掉（仍是預填）。 */
   async #followEdit(swapped: ReadonlyMap<string, Hand>): Promise<void> {
@@ -711,6 +763,71 @@ export class AnnotationStore {
     return true;
   }
 
+  // ---- 模型沒把握的步驟：確認過的手當成已知重算，所以確認了關鍵的一步，附近常常就跟著有把握了 ----
+
+  #outlook = $derived.by(() => {
+    const outlook = session.desktop ? session.response?.handOutlook : undefined;
+    return outlook ? ($state.snapshot(outlook) as HandOutlook) : null;
+  });
+
+  /** 模型候選方案每顆的手（不是盤面上的真人打法）。 */
+  #modelHands = $derived.by(() => {
+    const solution = session.solutions[session.solutionIndex] ?? session.solutions[0];
+    return solution ? modelMarks(solution, session.notes) : null;
+  });
+
+  /** 已知的手是確認過的（含從影片推測的，和動態預填一樣）；要問的是還沒確認的預填，空白的步驟問模型的手。 */
+  #doubtRequest = $derived.by(() => {
+    if (!this.#outlook) return null;
+    return doubtRequest(this.#outlook, (key) => {
+      const step = this.steps[this.#stepIndex.get(key) ?? -1];
+      if (!step) return undefined;
+      const { note, part } = step;
+      const mark = this.stepMark(step);
+      if (isModelDraft(mark, part)) return { hand: stepHand(mark, part) };
+      const blank = (part === 'hand' ? mark?.hand : mark?.track) === undefined;
+      return blank ? { hand: stepHand(this.#modelHands?.get(note.id), part) } : { known: stepHand(mark, part) };
+    });
+  });
+
+  /** 標注分頁開著時掛在 $effect 裡：標注或結果一變就重算。 */
+  watchDoubts(): void {
+    void this.#doubtRequest;
+    untrack(() => void this.#refreshDoubts());
+  }
+
+  /** 問核心哪些步驟沒把握；回傳這次問到的。 */
+  async #refreshDoubts(): Promise<ReadonlySet<string>> {
+    const token = ++this.#doubtToken;
+    const request = this.#doubtRequest;
+    let keys = new Set<string>();
+    try {
+      if (request) keys = new Set((await doubtfulSpots(request)).flat());
+    } catch (error) {
+      toasts.show({ id: DOUBT_TOAST, tone: 'warn', title: '算不出模型哪裡沒把握', body: String(error) });
+    }
+    if (token === this.#doubtToken) this.doubtful = keys;
+    return keys;
+  }
+
+  /** 跳到下一個沒把握的步驟，到結尾就從頭找；等動態預填換完手、照新的手重算完才跳。 */
+  async #nextDoubt(): Promise<void> {
+    const from = this.currentStep?.key;
+    await this.#following;
+    const doubtful = await this.#refreshDoubts();
+    // 等核心的時候已經點了別步，或換了篩選：不要把人拉走。
+    if (this.filter !== 'doubt' || this.currentStep?.key !== from) return;
+    const list = this.steps;
+    const start = this.#currentIndex() + 1;
+    for (let offset = 0; offset < list.length; offset += 1) {
+      const step = list[(start + offset) % list.length];
+      if (doubtful.has(step.key)) {
+        this.selectStep(step);
+        return;
+      }
+    }
+  }
+
   setHand(note: Note, hand: Hand | undefined): void {
     this.#changeHands(note, ['hand'], (mark) => {
       if (hand) mark.hand = hand;
@@ -731,7 +848,7 @@ export class AnnotationStore {
   /** 快捷鍵 Shift+A／D：這顆需要的部分都設成同一隻手。 */
   setAll(note: Note, hand: Hand): void {
     const need = neededParts(note);
-    this.#changeHands(note, this.#parts(note), (mark) => {
+    this.#changeHands(note, this.partsOf(note), (mark) => {
       if (need.hand) mark.hand = hand;
       if (need.track) {
         mark.track = hand;
@@ -765,10 +882,17 @@ export class AnnotationStore {
   }
 
   setMemo(note: Note, memo: string): void {
-    this.#edit(note, [firstPart(note)], (mark) => {
-      if (memo.trim()) mark.memo = memo;
-      else delete mark.memo;
-    });
+    // 備註記在第一步；標記指示檔只要標滑行那一步時，備註照樣能寫。
+    const parts = [firstPart(note)];
+    this.#edit(
+      note,
+      parts,
+      (mark) => {
+        if (memo.trim()) mark.memo = memo;
+        else delete mark.memo;
+      },
+      parts,
+    );
   }
 
   /** 在 Slide 滑行期間加一次換手；換到目前滑行手的另一隻。 */
@@ -796,7 +920,7 @@ export class AnnotationStore {
 
   clear(note: Note): void {
     if (!note.key || !this.mark(note)) return;
-    this.#edit(note, this.#parts(note), (mark) => {
+    this.#edit(note, this.partsOf(note), (mark) => {
       delete mark.hand;
       delete mark.track;
       delete mark.handovers;
@@ -807,7 +931,7 @@ export class AnnotationStore {
   }
 
   /** 把這顆這幾步（預設全部）的預填確認為真人資料（手順不變）；有確認到時回傳 true。 */
-  #confirmParts(note: Note, parts: StepPart[] = this.#parts(note)): boolean {
+  #confirmParts(note: Note, parts: StepPart[] = this.partsOf(note)): boolean {
     let changed = false;
     for (const part of parts) {
       const marks = lineMarks(this.draft, this.lineOfStep(note, part));
@@ -848,7 +972,7 @@ export class AnnotationStore {
       if (!note.key) continue;
       const model = models.get(note.id) ?? {};
       let filled = false;
-      for (const part of this.#parts(note)) {
+      for (const part of this.partsOf(note)) {
         const marks = lineMarks(this.draft, this.lineOfStep(note, part));
         if (!marks) continue;
         const value = part === 'hand' ? model.hand : model.track;
@@ -888,7 +1012,7 @@ export class AnnotationStore {
       const video = byKey.get(note.key);
       if (!video) continue;
       let filled = false;
-      for (const part of this.#parts(note)) {
+      for (const part of this.partsOf(note)) {
         const value = part === 'hand' ? video.hand : video.track;
         if (value === undefined) continue;
         const lineMarksOf = lineMarks(this.draft, this.lineOfStep(note, part));
@@ -1340,7 +1464,7 @@ export class AnnotationStore {
     for (const key of Object.keys(branch.notes)) {
       const note = this.#byKey.get(key);
       if (!note) continue;
-      for (const part of this.#parts(note)) {
+      for (const part of this.partsOf(note)) {
         if (!inBranch(branch, stepTime(note, part))) this.#dropPart(branch.notes, note, part);
       }
     }
@@ -1499,7 +1623,7 @@ export class AnnotationStore {
   /** 盤面上的結果就是這筆紀錄的原文，才可以標分組。 */
   get groupsAvailable(): boolean {
     const record = records.get(this.recordId);
-    return this.keysReady && !!record && session.result?.source === record.source;
+    return this.keysReady && !!record && !this.scope && session.result?.source === record.source;
   }
 
   get groupStartNote(): Note | null {
@@ -1837,6 +1961,12 @@ export class AnnotationStore {
     this.select(step.note, step.part);
   }
 
+  /** 選第一個還沒標的步驟；都標了就選第一步。 */
+  selectFirst(): void {
+    const step = this.steps.find((item) => !isStepDone(item, this.stepMark(item))) ?? this.steps[0];
+    if (step) this.selectStep(step);
+  }
+
   #currentIndex(): number {
     const step = this.currentStep;
     return step ? (this.#stepIndex.get(step.key) ?? -1) : -1;
@@ -1851,8 +1981,15 @@ export class AnnotationStore {
     if (target) this.selectStep(target);
   }
 
-  /** 從目前這一步之後找下一步還沒有人確認的；到結尾就從頭找。 */
-  nextTodo(): boolean {
+  /**
+   * 從目前這一步之後找下一步還沒有人確認的；到結尾就從頭找。清單只看模型沒把握的時，找下一個沒把握的。
+   * 標記指示檔的曲目都標完了就往下一首走；auto 是標完自動往下跳的。
+   */
+  nextTodo(auto = false): boolean {
+    if (this.filter === 'doubt' && this.followReady) {
+      void this.#nextDoubt();
+      return true;
+    }
     const list = this.steps;
     const start = this.#currentIndex() + 1;
     for (let offset = 0; offset < list.length; offset += 1) {
@@ -1862,17 +1999,34 @@ export class AnnotationStore {
         return true;
       }
     }
-    return false;
+    return this.scope !== null && list.length > 0 && this.onScopeDone(auto);
   }
 
-  /** 標完跳到下一步；wholeNote 時跳過這顆音符剩下的步驟。 */
+  /**
+   * 標完跳到下一步；wholeNote 時跳過這顆音符剩下的步驟。清單只看模型沒把握的時，跳到下一個沒把握的。
+   * 標記指示檔的曲目標完一段就跳到下一段還沒標的，都標完了往下一首走。
+   */
   #advance(from: Step, wholeNote = false): void {
     if (!this.autoAdvance) return;
+    if (this.filter === 'doubt' && this.followReady) {
+      void this.#nextDoubt();
+      return;
+    }
     const list = this.steps;
     let index = (this.#stepIndex.get(from.key) ?? -1) + 1;
     while (wholeNote && index < list.length && list[index].note.id === from.note.id) index += 1;
     const target = list[index];
+    if (this.scope && this.sectionOf(target ?? null) !== this.sectionOf(from) && this.nextTodo(true)) return;
     if (target) this.selectStep(target);
+  }
+
+  /** 用滑鼠標一步的手；標記指示檔的曲目這樣標完一段，也跳到下一段還沒標的（快捷鍵見 #advance）。 */
+  pick(note: Note, part: StepPart, hand: TrackHand | undefined): void {
+    const section = this.sectionOf({ note, part });
+    const wasOpen = section !== null && !this.sectionDone(section);
+    if (part === 'track') this.setTrack(note, hand);
+    else if (hand !== 'LR') this.setHand(note, hand);
+    if (wasOpen && this.autoAdvance && this.sectionDone(section)) this.nextTodo(true);
   }
 
   /**

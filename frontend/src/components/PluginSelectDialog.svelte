@@ -8,7 +8,7 @@
   import { plugins } from '../state/plugins.svelte';
 
   /**
-   * 外掛動作結束後要使用者勾選的項目（plugins.select）。項目依 group 分組、保留原順序，預設全選；
+   * 外掛動作結束後要使用者勾選的項目（plugins.select）。項目依 group 分組、保留原順序，沒有特別說就是勾著；
    * 確認後以外掛指定的動作再執行一次。項目可能上千筆，清單只畫看得到的列。
    */
 
@@ -39,12 +39,13 @@
     if (pending) {
       clearTimeout(closeTimer);
       closing = false;
-      // 換成新的請求才重設勾選（預設全選）；勾選本身不會讓這裡重跑。
+      // 換成新的請求才重設勾選；勾選本身不會讓這裡重跑。
       untrack(() => {
         if (!dialog?.open || request !== pending.request) {
           request = pending.request;
           pluginName = pending.pluginName;
           setAll(true);
+          for (const item of request.items) if (item.checked === false) selected.delete(item.id);
         }
       });
       if (!dialog.open) {
@@ -222,7 +223,7 @@
     <span class="spacer"></span>
     <button class="btn" onclick={close}><Icon name="x" />取消</button>
     <button bind:this={confirmButton} class="btn btn--primary" onclick={confirm} disabled={count === 0}>
-      <Icon name="check" />{request?.confirmLabel ?? '確定'}
+      <Icon name={request?.save ? 'download' : 'check'} />{request?.confirmLabel ?? '確定'}{request?.save ? '…' : ''}
     </button>
   </footer>
 </dialog>

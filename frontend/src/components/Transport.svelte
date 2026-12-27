@@ -3,10 +3,14 @@
   import { tick as nextTick } from 'svelte';
   import Icon from './Icon.svelte';
   import ContextMenu, { type MenuItem } from './ContextMenu.svelte';
+  import TaskBar from './TaskBar.svelte';
   import { MODE_LABEL } from '../lib/contract';
   import { formatClock } from '../lib/format';
   import { segmented } from '../lib/segmented';
   import { sampleWithStarts } from '../lib/motion';
+  import { annotation, isStepDone } from '../state/annotation.svelte';
+  import { doubt } from '../state/doubt.svelte';
+  import { labelTask } from '../state/labelTask.svelte';
   import { markers } from '../state/markers.svelte';
   import { playback, RATES } from '../state/playback.svelte';
   import type { TimelineMarker } from '../state/records.svelte';
@@ -67,10 +71,43 @@
         left: ratio(note.timeSeconds),
         hand: hands.length === 1 ? hands[0] : hands.length > 1 ? 'B' : 'N',
         kind: note.kind,
-        muted: outside(note.timeSeconds),
+        muted: inTask || outside(note.timeSeconds),
       };
     }),
   );
+
+  // ---- 標記指示檔的曲目：只有要標的地方有顏色 ----
+
+  const inTask = $derived(labelTask.current !== null);
+
+  /** 要標的每一段畫一塊；整段標完就換成灰底。 */
+  const sectionBands = $derived(
+    labelTask.sections.map((section) => ({
+      from: section.from,
+      left: ratio(section.from),
+      width: ratio(section.to) - ratio(section.from),
+      done: section.done,
+    })),
+  );
+
+  /** 段裡標過的步驟，依左右手上色。 */
+  const markedTicks = $derived(
+    labelTask.sections.flatMap((section) =>
+      section.steps.flatMap((step) => {
+        const mark = annotation.stepMark(step);
+        const hand = step.part === 'hand' ? mark?.hand : mark?.track;
+        return hand && isStepDone(step, mark) ? [{ key: step.key, left: ratio(step.time), hand }] : [];
+      }),
+    ),
+  );
+
+  let pressX = 0;
+
+  /** 點一下上色的地方就選到那一段；用拖的只移動播放時間。容許點偏幾個像素。 */
+  function onSeekClick(event: MouseEvent & { currentTarget: HTMLElement }) {
+    if (!inTask || Math.abs(event.clientX - pressX) > 3) return;
+    labelTask.pick(playback.time, (5 * span) / Math.max(1, event.currentTarget.clientWidth));
+  }
 
   /** 手掌覆蓋區間：時間軸上緣一條該手顏色的細條，與音符標記分層不重疊。 */
   const palmBands = $derived.by(() =>
@@ -89,6 +126,16 @@
       left: ratio(handover.startSeconds),
       width: Math.max(0.6, ratio(handover.endSeconds) - ratio(handover.startSeconds)),
       muted: outside(handover.startSeconds) && outside(handover.endSeconds),
+    })),
+  );
+
+  /** 模型沒把握的地方：時間軸下緣一條中性色的細線，在換手標記下面，不重疊。 */
+  const doubtBands = $derived(
+    doubt.spots.map((spot) => ({
+      from: spot.from,
+      left: ratio(spot.from),
+      width: ratio(spot.to) - ratio(spot.from),
+      muted: outside(spot.from) && outside(spot.to),
     })),
   );
 
@@ -402,6 +449,7 @@
 </script>
 
 <div class="transport">
+  <TaskBar />
   <div class="row row-wrap">
     <!-- 播放／暫停：三角拆成兩半以 clip-path 變形成雙槓，文字上下交替（Claude Design「互動動畫」2c）。 -->
     <button
@@ -559,6 +607,18 @@
             style={`left:${item.left}%`}
           ></div>
         {/each}
+        {#each sectionBands as band (band.from)}
+          <div class="section-band" class:is-done={band.done} style={`left:${band.left}%;width:calc(${band.width}% + 7px)`}></div>
+        {/each}
+        {#each markedTicks as item (item.key)}
+          <div
+            class="tick tick--marked"
+            class:tick--left={item.hand === 'L'}
+            class:tick--right={item.hand === 'R'}
+            class:tick--both={item.hand === 'LR'}
+            style={`left:${item.left}%`}
+          ></div>
+        {/each}
         {#each palmBands as band (band.id)}
           <div
             class="palm-band"
@@ -573,6 +633,9 @@
             class:is-muted={handover.muted}
             style={`left:${handover.left}%;width:${handover.width}%`}
           ></div>
+        {/each}
+        {#each doubtBands as band (band.from)}
+          <div class="doubt-band" class:is-muted={band.muted} style={`left:${band.left}%;width:${band.width}%`}></div>
         {/each}
         {#if playback.loopEnabled && !playback.rangeIsFull}
           <div class="range-edge" style={`left:${ratio(playback.loopStart)}%`}></div>
@@ -594,6 +657,8 @@
         disabled={!ready}
         aria-label="播放時間（秒）"
         oninput={(event) => playback.seek(Number(event.currentTarget.value))}
+        onpointerdown={(event) => (pressX = event.clientX)}
+        onclick={onSeekClick}
       />
     </div>
 
@@ -660,28 +725,33 @@
     </div>
 
     <!-- 寬度固定：播放時狀態文字一直變，版面不能跟著換行跳動。 -->
-    <div class="hands" class:help={session.hasHands} aria-live="off">
-      {#if session.hasHands}
-        <span class="hand-state">
-          <span class="badge badge--left">L</span>
-          <span class="state-text" title={handText(leftState)}>{handText(leftState)}</span>
-        </span>
-        <span class="hand-state">
-          <span class="badge badge--right">R</span>
-          <span class="state-text" title={handText(rightState)}>{handText(rightState)}</span>
-        </span>
-      {:else}
-        <span class="muted xsmall hands-empty">沒有可播放的方案</span>
-      {/if}
-    </div>
+    {#if !inTask}
+      <div class="hands" class:help={session.hasHands} aria-live="off">
+        {#if session.hasHands}
+          <span class="hand-state">
+            <span class="badge badge--left">L</span>
+            <span class="state-text" title={handText(leftState)}>{handText(leftState)}</span>
+          </span>
+          <span class="hand-state">
+            <span class="badge badge--right">R</span>
+            <span class="state-text" title={handText(rightState)}>{handText(rightState)}</span>
+          </span>
+        {:else}
+          <span class="muted xsmall hands-empty">沒有可播放的方案</span>
+        {/if}
+      </div>
+    {/if}
   </div>
 
   <div class="row row-wrap xsmall muted legend help">
     <span><span class="swatch swatch--left"></span>左手 L</span>
     <span><span class="swatch swatch--right"></span>右手 R</span>
-    <span><span class="swatch swatch--accent"></span>換手</span>
+    <span><span class="swatch swatch--accent"></span>{inTask ? '還沒標的地方' : '換手'}</span>
     {#if session.hasPalms}
       <span>時間軸上緣細條：該手的手掌覆蓋區間</span>
+    {/if}
+    {#if doubt.spots.length > 0}
+      <span>時間軸下緣細線：模型沒把握的地方</span>
     {/if}
     {#if markers.items.length > 0}
       <span class="help">標籤：點擊跳轉・拖曳移動・雙擊改名・右鍵更多・[ ] 切換</span>
@@ -1054,6 +1124,25 @@
     background: var(--c-border-strong);
   }
 
+  /* 標記指示檔：要標的一段是一整塊，左右各多 3px，只有一顆 Note 的段也看得到、點得到。 */
+  .section-band {
+    position: absolute;
+    top: 3px;
+    bottom: 3px;
+    margin-left: -3px;
+    border-radius: 2px;
+    background: var(--c-accent);
+  }
+
+  .section-band.is-done {
+    background: var(--c-border-strong);
+  }
+
+  .tick.tick--marked {
+    top: 5px;
+    height: 14px;
+  }
+
   /* 手掌覆蓋區間貼在時間軸上緣；音符標記從 top:5px 起，兩者不會疊在一起。 */
   .palm-band {
     position: absolute;
@@ -1075,8 +1164,17 @@
     background: var(--c-accent);
   }
 
+  .doubt-band {
+    position: absolute;
+    bottom: 0;
+    height: 2px;
+    min-width: 4px;
+    background: var(--c-text-dim);
+  }
+
   .palm-band.is-muted,
-  .handover-band.is-muted {
+  .handover-band.is-muted,
+  .doubt-band.is-muted {
     background: var(--c-border-strong);
   }
 

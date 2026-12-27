@@ -15,6 +15,29 @@ fn near(a: f64, b: f64) {
     assert!((a - b).abs() < 1e-7, "{a} != {b}");
 }
 
+/// 只讀譜的結果和求解用的是同一份譜，但沒有任何方案；讀不過時的狀態與診斷也和求解一樣。
+#[test]
+fn read_chart_gives_the_same_notes_without_hands() {
+    let source = "(120){4}1,2-5[4:2],B3,E";
+    let read = read_chart("r1".into(), source);
+    assert_eq!(
+        (read.request_id.as_str(), read.status.as_str()),
+        ("r1", "ok")
+    );
+    assert!(read.solutions.is_empty() && read.hand_outlook.is_none());
+    let json = |chart: &Option<Chart>| serde_json::to_string(chart).unwrap();
+    assert_eq!(json(&read.chart), json(&analyze(source).chart));
+
+    for source in ["(120){0}1,E", "(120){4}1, ,Q,E"] {
+        let (read, solved) = (read_chart("r2".into(), source), analyze(source));
+        assert_eq!(read.status, solved.status);
+        assert_ne!(read.status, "ok");
+        assert!(read.chart.is_none());
+        assert_eq!(read.diagnostics.len(), solved.diagnostics.len());
+        assert_eq!(read.diagnostics[0].message, solved.diagnostics[0].message);
+    }
+}
+
 #[test]
 fn timing_and_bpm_changes() {
     let c = parse_chart("(120){4}1,2,(240)3,4,E", 0.2).unwrap().chart;

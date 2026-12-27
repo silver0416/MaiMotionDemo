@@ -1056,6 +1056,9 @@ export function parseFile(input: string): ParseResult {
   if (isRecordObject(raw) && raw.format === 'maimotion-hand-annotation-bundle') {
     return { ok: false, error: '這是多份譜面的整包標記檔，請在「新增」視窗貼上或用「開啟標記檔」匯入。' };
   }
+  if (isRecordObject(raw) && raw.format === 'maimotion-label-task') {
+    return { ok: false, error: '這是標記指示檔，請把檔案拖進視窗，或用「新增」視窗的「開啟標記檔」打開。' };
+  }
   return parseValue(raw);
 }
 

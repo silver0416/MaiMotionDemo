@@ -6,6 +6,7 @@
   import { PALM_APPROX_HINT, coveredTargets, palmSeconds } from '../lib/palm';
   import { TOUCH_AREA_PLACE } from '../lib/touch';
   import { formatClock, formatNumber } from '../lib/format';
+  import { doubt } from '../state/doubt.svelte';
   import { playback } from '../state/playback.svelte';
   import { session } from '../state/session.svelte';
   import type { Assignment, Hand, Handover, Note, Solution } from '../lib/types';
@@ -18,9 +19,10 @@
     return handsText(list, handover);
   }
 
-  /** 清單每列的手：用 session 依音符分好的索引，不逐列掃整份方案。 */
+  /** 清單每列的手（模型沒把握的加「?」，和盤面標籤一樣）：用 session 依音符分好的索引，不逐列掃整份方案。 */
   function currentHands(noteId: string): string {
-    return handsText(session.assignmentsByNote.get(noteId) ?? [], session.handoversByNote.get(noteId) ?? []);
+    const hands = handsText(session.assignmentsByNote.get(noteId) ?? [], session.handoversByNote.get(noteId) ?? []);
+    return doubt.has(noteId) ? `${hands}?` : hands;
   }
 
   function handsText(list: Assignment[], handover: Handover[]): string {
@@ -105,6 +107,13 @@
   );
   /** 兩手同時各滑一段（WiFi 2+1）；有交接時不算，交接另有說明。 */
   const dualSlide = $derived(handovers.length === 0 && simultaneousSlideHands(assignments).length > 0);
+  /** 這一列的手模型沒把握；一條滑行有兩列時（中途換手、兩手一起滑）只標先開始滑的那一列。 */
+  function isDoubtful(item: Assignment): boolean {
+    if (item.part !== 'slide') return doubt.steps.has(`${item.noteId}:hand`);
+    if (!doubt.steps.has(`${item.noteId}:track`)) return false;
+    const slides = assignments.filter((other) => other.part === 'slide');
+    return item === slides.reduce((first, other) => (other.startSeconds < first.startSeconds ? other : first));
+  }
   /** 覆蓋這顆音符的手掌動作，直接取核心結果，不在前端重算覆蓋組。 */
   const palm = $derived(note ? (session.palmByNoteId.get(note.id) ?? null) : null);
 </script>
@@ -255,6 +264,7 @@
                     class:badge--left={assignment.hand === 'L'}
                     class:badge--right={assignment.hand === 'R'}>{assignment.hand}</span
                   >
+                  {#if isDoubtful(assignment)}<span class="badge badge--quiet">沒把握</span>{/if}
                 </td>
                 <td class="mono xsmall">
                   {formatClock(assignment.startSeconds)} – {formatClock(assignment.endSeconds)}

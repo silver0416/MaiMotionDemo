@@ -27,7 +27,6 @@
     neededParts,
     parseFile,
     prefilledParts,
-    progress,
     spansByTime,
     stepConfidence,
   } from '../lib/annotation';
@@ -40,6 +39,7 @@
   import { noteLabel, stepLabel } from '../lib/notes';
   import { skippedPartLabel, skippedSpots } from '../lib/skipped';
   import { annotation, isStepDone, type ListFilter, type Step, type StepPart } from '../state/annotation.svelte';
+  import { labelTask } from '../state/labelTask.svelte';
   import { playback } from '../state/playback.svelte';
   import { records } from '../state/records.svelte';
   import { SOLVER_REVISION, session } from '../state/session.svelte';
@@ -74,13 +74,21 @@
     { id: 'all', label: '全部' },
     { id: 'todo', label: '還沒確認' },
     { id: 'prefilled', label: '預填待確認' },
+    { id: 'doubt', label: '模型沒把握' },
     { id: 'diff', label: '與模型不同' },
     { id: 'memo', label: '有備註' },
     { id: 'unsure', label: '不確定／皆可' },
   ];
+  /** 要有模型的手才用得到的篩選。 */
+  const MODEL_FILTERS: ReadonlySet<ListFilter> = new Set(['prefilled', 'doubt', 'diff']);
   const CONFIDENCES: Confidence[] = ['sure', 'unsure', 'either'];
 
   let view = $state<View>('label');
+
+  // ---- 標記指示檔的曲目：只標指定的步驟，沒有模型的手，也不分打法與分組，只留逐顆標注。
+  const inTask = $derived(annotation.scope !== null);
+  const page = $derived<View>(inTask ? 'label' : view);
+  const filters = $derived(inTask ? FILTERS.filter(({ id }) => !MODEL_FILTERS.has(id)) : FILTERS);
 
   // ---- 清單高度：固定高度貼在面板底部，上方內容多寡不會讓清單位置跳動。
   const LIST_KEY = 'maimotion.annotate-list-height.v1';
@@ -115,12 +123,12 @@
 
   const note = $derived<Note | null>(session.selectedNote);
   const current = $derived<Step | null>(annotation.currentStep);
+  /** 這顆要標哪幾步；標記指示檔的曲目選到不用標的 Note 時是空的。信心也是一步一組。 */
+  const parts = $derived<StepPart[]>(note ? annotation.partsOf(note) : []);
+  const need = $derived({ hand: parts.includes('hand'), track: parts.includes('track') });
   /** Slide 的起點與滑行分兩步標；目前這一步在編輯區會標出來。 */
-  const split = $derived(!!note && note.kind === 'slide' && note.hasHead);
-  /** 信心按鈕分組：有起點的 Slide 起點與滑行各一組，其他音符一組。 */
-  const confidenceParts = $derived<(StepPart | null)[]>(split ? ['hand', 'track'] : [null]);
+  const split = $derived(parts.length > 1);
   const mark = $derived<NoteAnnotation | undefined>(annotation.mark(note));
-  const need = $derived(note ? neededParts(note) : { hand: false, track: false });
   const noteShape = $derived(note?.pathId ? session.pathById.get(note.pathId)?.shape : undefined);
   const wifi = $derived(note ? isWifi(note, noteShape) : false);
   /** 編輯區的預填提示；有起點的 Slide 只有一步是預填時寫出是哪一步。 */
@@ -139,7 +147,7 @@
       : new Map<string, Omit<NoteAnnotation, 'key'>>(),
   );
 
-  const stats = $derived(progress(annotation.routed, annotation.ordered));
+  const stats = $derived(annotation.stats);
   const percent = $derived(stats.total > 0 ? Math.round((100 * stats.done) / stats.total) : 0);
 
   /** 這一步和模型不同；human 是這一步自己的標註（annotation.stepMark），這一步是預填時不算。 */
@@ -150,6 +158,8 @@
     if (step.part === 'hand') return !!human.hand && !!model.hand && human.hand !== model.hand;
     return !!human.track && !!model.track && human.track !== model.track;
   }
+
+  $effect(() => annotation.watchDoubts());
 
   /** 清單一列一步；信心每一步各自有，備註是整顆的，只列在它的第一步。 */
   const rows = $derived.by(() => {
@@ -166,6 +176,8 @@
           return !isStepDone(step, own);
         case 'prefilled':
           return isPrefilledPart(own, step.part);
+        case 'doubt':
+          return annotation.doubtful.has(step.key);
         case 'diff':
           return stepDiffers(step, own);
         case 'memo':
@@ -285,13 +297,13 @@
           divider: index === 0,
         }),
       ),
-      { id: 'pick-confirm', label: '確認預填', icon: 'check', divider: true },
-      { id: 'pick-clear', label: '清除手', icon: 'eraser' },
+      ...(inTask ? [] : [{ id: 'pick-confirm', label: '確認預填', icon: 'check', divider: true } satisfies MenuItem]),
+      { id: 'pick-clear', label: '清除手', icon: 'eraser', divider: inTask },
     ];
     if (onRow && annotation.groupsAvailable && notes >= 2) {
       items.push({ id: 'pick-group', label: `建立分組（${notes} 顆）`, icon: 'brackets', divider: true });
     }
-    if (onRow && n > 0 && records.activeId) {
+    if (onRow && n > 0 && records.activeId && !inTask) {
       items.push({
         id: 'pick-branch',
         label: `建立分支（${annotation.rangeText(steps[0].time, steps[n - 1].time)}）`,
@@ -318,7 +330,7 @@
       items.push({ id: 'end', label: `標記分支終點（${annotation.rangeText(span.from, span.to)}）`, icon: 'flag' });
       if (target.key !== pending.key) items.push({ id: 'start', label: '改從這一步開始', icon: 'git-branch' });
       items.push({ id: 'cancel', label: '取消標記分支', icon: 'x' });
-    } else {
+    } else if (!inTask) {
       items.push({ id: 'start', label: '標記為新分支起點', icon: 'git-branch' });
     }
     // 刪除這一步所在的分支（主線不能刪）。
@@ -356,7 +368,7 @@
       items.push(...groupItems);
     }
     items.push(
-      { id: 'pick', label: picking ? '加入選取' : '選取', icon: 'circle-check', divider: true },
+      { id: 'pick', label: picking ? '加入選取' : '選取', icon: 'circle-check', divider: items.length > 0 },
       { id: 'pick-all', label: '全選目前清單', icon: 'list-checks' },
     );
     return items;
@@ -439,7 +451,7 @@
 
   // 切到別的子分頁時清單不在畫面上，不留著看不見的選取（免得 A／D 標到它們）。
   $effect(() => {
-    if (view !== 'label' && annotation.picking) annotation.endPicking();
+    if (page !== 'label' && annotation.picking) annotation.endPicking();
   });
 
   /** 改變選取並把這一步當作下一次 Shift 範圍的起點。 */
@@ -651,10 +663,19 @@
     doubt: Confidence | null;
     memo: string | null;
     prefilled: boolean;
+    /** 模型對預填的這隻手沒把握。空白的步驟不標，免得還沒標就先看到模型的意見。 */
+    shaky: boolean;
     /** 剛剛由動態預填換過手的預填。 */
     followed: boolean;
     pendingStart: boolean;
+    /** 標記指示檔：這一列是第幾段的開頭。 */
+    section: number | null;
   }
+
+  /** 步驟 → 第幾段（從 1 起，和播放列上的段數相同）。 */
+  const sectionNumbers = $derived(
+    new Map(labelTask.sections.flatMap(({ steps }, index) => steps.map((step) => [step.key, index + 1] as const))),
+  );
 
   const rowViews = $derived.by<RowView[]>(() =>
     rows.map((step, index) => {
@@ -664,6 +685,7 @@
       const first = step.part === 'hand' || !step.note.hasHead;
       const confidence = human ? stepConfidence(step.note, human, step.part) : 'sure';
       const prefilled = isPrefilledPart(own, step.part);
+      const section = sectionNumbers.get(step.key) ?? null;
       return {
         step,
         index,
@@ -676,14 +698,16 @@
         doubt: confidence === 'sure' ? null : confidence,
         memo: first && human?.memo ? human.memo : null,
         prefilled,
+        shaky: prefilled && annotation.doubtful.has(step.key),
         followed: prefilled && annotation.followed.has(step.key),
         pendingStart: pending?.key === step.key,
+        section: index > 0 && sectionNumbers.get(rows[index - 1].key) === section ? null : section,
       };
     }),
   );
 
   const hasFlags = (row: RowView) =>
-    row.differs || row.doubt !== null || row.memo !== null || row.prefilled || row.pendingStart;
+    row.differs || row.doubt !== null || row.memo !== null || row.prefilled || row.pendingStart || row.section !== null;
 
   const rowHeight = (row: RowView) => (hasFlags(row) ? ROW_FLAGS_HEIGHT : ROW_HEIGHT);
 
@@ -763,11 +787,17 @@
   }
 
   function onHand(hand: Hand | undefined) {
-    if (note) annotation.setHand(note, hand);
+    if (note) annotation.pick(note, 'hand', hand);
   }
 
   function onTrack(track: TrackHand | undefined) {
-    if (note) annotation.setTrack(note, track);
+    if (note) annotation.pick(note, 'track', track);
+  }
+
+  /** 上一步／下一步；選到不用標的 Note 時，到前後最近的一段。 */
+  function move(direction: 1 | -1) {
+    if (current) annotation.step(direction);
+    else labelTask.move(direction);
   }
 
   // ---- 備註 ----
@@ -1081,7 +1111,7 @@
     <div class="row">
       <h2 class="title">真人手順標注</h2>
       <span class="spacer"></span>
-      <span class="small muted mono" title="已確認／全部 Notes">{stats.done}／{stats.total}</span>
+      <span class="small muted mono" title={inTask ? '這首已標／要標的步驟' : '已確認／全部 Notes'}>{stats.done}／{stats.total}</span>
       <button
         class="btn"
         onclick={() => void videoSync.open()}
@@ -1096,11 +1126,13 @@
     {#if stats.prefilled > 0}
       <p class="xsmall muted">另有 {stats.prefilled} 顆還有模型預填，確認後才算真人資料。</p>
     {/if}
-    <div class="views seg seg--soft" role="group" aria-label="標注面板" use:segmented>
-      {#each VIEWS as item (item.id)}
-        <button class="view seg-btn" aria-pressed={view === item.id} onclick={() => (view = item.id)}>{item.label}</button>
-      {/each}
-    </div>
+    {#if !inTask}
+      <div class="views seg seg--soft" role="group" aria-label="標注面板" use:segmented>
+        {#each VIEWS as item (item.id)}
+          <button class="view seg-btn" aria-pressed={view === item.id} onclick={() => (view = item.id)}>{item.label}</button>
+        {/each}
+      </div>
+    {/if}
   </header>
 
   {#if !session.chart}
@@ -1120,7 +1152,7 @@
     </div>
   {/if}
 
-  {#if view === 'label' && session.chart && annotation.keysReady}
+  {#if page === 'label' && session.chart && annotation.keysReady}
     <div class="upper scroll">
       <section class="section editor" aria-label="目前 Note">
         {#if hasBranches && note}
@@ -1144,14 +1176,14 @@
         {/if}
         {#if note}
           <div class="row">
-            <button class="btn btn--icon" use:bounce={-1} onclick={() => annotation.step(-1)} aria-label="上一步" title="上一步">
+            <button class="btn btn--icon" use:bounce={-1} onclick={() => move(-1)} aria-label="上一步" title="上一步">
               <Icon name="chevron-left" size={14} />
             </button>
             <div class="note-title">
               <span class="mono small">{formatClock(current?.time ?? note.timeSeconds)}</span>
               <strong>{current ? stepLabel(current, session.pathById) : describe(note)}</strong>
             </div>
-            <button class="btn btn--icon" use:bounce={1} onclick={() => annotation.step(1)} aria-label="下一步" title="下一步">
+            <button class="btn btn--icon" use:bounce={1} onclick={() => move(1)} aria-label="下一步" title="下一步">
               <Icon name="chevron-right" size={14} />
             </button>
           </div>
@@ -1232,15 +1264,15 @@
           {/if}
 
           <!-- 有起點的 Slide 起點與滑行各有自己的信心，例如起點確定、滑行兩手皆可。 -->
-          {#each confidenceParts as part (part ?? 'one')}
+          {#each parts as part (part)}
             <div class="line" class:is-active={split && current?.part === part}>
-              <span class="line-label">{part === 'hand' ? '起點信心' : part === 'track' ? '滑行信心' : '信心'}</span>
-              <div class="choices" role="group" aria-label={part === 'track' ? '滑行的信心' : part === 'hand' ? '起點的信心' : '信心程度'}>
+              <span class="line-label">{!split ? '信心' : part === 'hand' ? '起點信心' : '滑行信心'}</span>
+              <div class="choices" role="group" aria-label={!split ? '信心程度' : part === 'hand' ? '起點的信心' : '滑行的信心'}>
                 {#each CONFIDENCES as value (value)}
                   <button
                     class="btn choice"
-                    aria-pressed={!!mark && annotation.confidenceOf(note, part ?? undefined) === value}
-                    onclick={() => note && annotation.setConfidence(note, value, part ?? undefined)}
+                    aria-pressed={!!mark && annotation.confidenceOf(note, part) === value}
+                    onclick={() => note && annotation.setConfidence(note, value, part)}
                   >
                     {CONFIDENCE_LABEL[value]}
                   </button>
@@ -1249,30 +1281,39 @@
             </div>
           {/each}
 
-          <label class="field">
-            <span class="field-label">備註</span>
-            <textarea
-              class="input memo"
-              rows="2"
-              placeholder="為什麼這樣打、別的打法…"
-              value={mark?.memo ?? ''}
-              oninput={(event) => note && annotation.setMemo(note, event.currentTarget.value)}
-            ></textarea>
-          </label>
-
-          <div class="row row-wrap small">
-            {#if prefillText}
-              <span class="badge badge--quiet">{prefillText}</span>
-              <button class="btn" onclick={() => note && annotation.confirm(note)}>
-                <Icon name="check" size={14} />確認
+          {#if parts.length === 0}
+            <div class="row row-wrap small">
+              <span class="muted">這顆不用標。</span>
+              <button class="btn" onclick={() => annotation.selectFirst()}>
+                <Icon name="crosshair" size={14} />回到要標的地方
               </button>
-            {/if}
-            {#if modelMarks.get(note.id)}
-              <span class="muted">模型：{summary(note, modelMarks.get(note.id)) || '—'}</span>
-            {/if}
-            <span class="spacer"></span>
-            <button class="btn btn--ghost" onclick={() => note && annotation.clear(note)} disabled={!mark}>清除這顆</button>
-          </div>
+            </div>
+          {:else}
+            <label class="field">
+              <span class="field-label">備註</span>
+              <textarea
+                class="input memo"
+                rows="2"
+                placeholder="為什麼這樣打、別的打法…"
+                value={mark?.memo ?? ''}
+                oninput={(event) => note && annotation.setMemo(note, event.currentTarget.value)}
+              ></textarea>
+            </label>
+
+            <div class="row row-wrap small">
+              {#if prefillText}
+                <span class="badge badge--quiet">{prefillText}</span>
+                <button class="btn" onclick={() => note && annotation.confirm(note)}>
+                  <Icon name="check" size={14} />確認
+                </button>
+              {/if}
+              {#if modelMarks.get(note.id)}
+                <span class="muted">模型：{summary(note, modelMarks.get(note.id)) || '—'}</span>
+              {/if}
+              <span class="spacer"></span>
+              <button class="btn btn--ghost" onclick={() => note && annotation.clear(note)} disabled={!mark}>清除這顆</button>
+            </div>
+          {/if}
         {:else}
           <p class="small muted">
             在盤面或下方清單點選 Note{#if keymap.text('annot.next')}<span class="help">，或按 {keymap.text('annot.next')} 跳到下一顆還沒確認的 Note</span>{/if}。
@@ -1286,62 +1327,69 @@
       </section>
 
       <section class="section tools" aria-label="批次工具">
-        <div class="row row-wrap">
-          <button class="btn" disabled={!modelSolution} onclick={() => {
-            const count = annotation.prefillFromModel();
-            const gaps = skippedSpots(modelSolution?.skipped).length;
-            toasts.show({
-              id: 'annotation-prefill',
-              tone: 'ok',
-              title: `已預填 ${count} 顆`,
-              body:
-                gaps > 0
-                  ? `預填只是草稿，逐步確認或修改後才算真人資料。模型走不下去的 ${gaps} 處先略過，那幾步沒有預填。`
-                  : '預填只是草稿，逐步確認或修改後才算真人資料。',
-            });
-          }}>
-            <Icon name="zap" size={14} />用模型預填空白
-          </button>
-          <button class="btn" disabled={stats.prefilled === 0} onclick={() => annotation.confirmAll()}>
-            <Icon name="check" size={14} />全部確認
-          </button>
-          <button class="btn btn--ghost" disabled={stats.prefilled === 0} onclick={() => annotation.clearPrefilled()}>清除預填</button>
-        </div>
-        <!-- 分組也能先自動切一份草稿（依手的動作），清單左側畫成虛線，確認後才算真人分組。 -->
-        <div class="row row-wrap">
-          <button
-            class="btn"
-            disabled={!session.desktop || !annotation.groupsAvailable}
-            onclick={prefillGroups}
-            title={!session.desktop
-              ? '瀏覽器預覽沒有 Rust 核心，請改用桌面版'
-              : annotation.groupsAvailable
-                ? '依手的動作切一份分組草稿：手跳得遠的地方切開、接 Hold 的那顆跟著 Hold。已經在分組裡的 Notes 不動'
-                : '目前的結果不是這筆紀錄的原文，無法分組'}
-          >
-            <Icon name="brackets" size={14} />自動預填分組
-          </button>
-          <button class="btn" disabled={annotation.prefilledGroups === 0} onclick={confirmAllGroups}>
-            <Icon name="check" size={14} />全部確認分組
-          </button>
-          <button class="btn btn--ghost" disabled={annotation.prefilledGroups === 0} onclick={clearPrefilledGroups}>清除預填分組</button>
-        </div>
+        {#if !inTask}
+          <div class="row row-wrap">
+            <button class="btn" disabled={!modelSolution} onclick={() => {
+              const count = annotation.prefillFromModel();
+              const gaps = skippedSpots(modelSolution?.skipped).length;
+              toasts.show({
+                id: 'annotation-prefill',
+                tone: 'ok',
+                title: `已預填 ${count} 顆`,
+                body:
+                  gaps > 0
+                    ? `預填只是草稿，逐步確認或修改後才算真人資料。模型走不下去的 ${gaps} 處先略過，那幾步沒有預填。`
+                    : '預填只是草稿，逐步確認或修改後才算真人資料。',
+              });
+            }}>
+              <Icon name="zap" size={14} />用模型預填空白
+            </button>
+            <button class="btn" disabled={stats.prefilled === 0} onclick={() => annotation.confirmAll()}>
+              <Icon name="check" size={14} />全部確認
+            </button>
+            <button class="btn btn--ghost" disabled={stats.prefilled === 0} onclick={() => annotation.clearPrefilled()}>清除預填</button>
+          </div>
+          <!-- 分組也能先自動切一份草稿（依手的動作），清單左側畫成虛線，確認後才算真人分組。 -->
+          <div class="row row-wrap">
+            <button
+              class="btn"
+              disabled={!session.desktop || !annotation.groupsAvailable}
+              onclick={prefillGroups}
+              title={!session.desktop
+                ? '瀏覽器預覽沒有 Rust 核心，請改用桌面版'
+                : annotation.groupsAvailable
+                  ? '依手的動作切一份分組草稿：手跳得遠的地方切開、接 Hold 的那顆跟著 Hold。已經在分組裡的 Notes 不動'
+                  : '目前的結果不是這筆紀錄的原文，無法分組'}
+            >
+              <Icon name="brackets" size={14} />自動預填分組
+            </button>
+            <button class="btn" disabled={annotation.prefilledGroups === 0} onclick={confirmAllGroups}>
+              <Icon name="check" size={14} />全部確認分組
+            </button>
+            <button class="btn btn--ghost" disabled={annotation.prefilledGroups === 0} onclick={clearPrefilledGroups}>清除預填分組</button>
+          </div>
+        {/if}
         <label class="check">
           <input type="checkbox" checked={annotation.autoAdvance} onchange={(event) => annotation.setAutoAdvance(event.currentTarget.checked)} />
-          <span>標完自動跳到下一步</span>
-        </label>
-        <label class="check" title="改了左右手後，後面還沒確認的預填會重新判斷，該換手的一起換">
-          <input type="checkbox" checked={annotation.follow} onchange={(event) => annotation.setFollow(event.currentTarget.checked)} />
           <span>
-            動態預填
-            <span class="field-hint help">照你改的手重新判斷後面的預填，確認過的不動。</span>
+            標完自動跳到下一步
+            {#if !inTask}<span class="field-hint help">清單篩選「模型沒把握」時，跳到下一個沒把握的步驟。</span>{/if}
           </span>
         </label>
-        {#if !annotation.followReady && stats.prefilled > 0}
-          <!-- 關掉時留著這一行的位置：少一行，捲到底的面板會往下移，再點一次就按到上面那個開關。 -->
-          <p class="xsmall muted" style:visibility={annotation.follow ? null : 'hidden'}>
-            {session.desktop ? '動態預填要用 TemotoAI-3 分析的結果。' : '瀏覽器預覽沒有 Rust 核心，不能用動態預填。'}
-          </p>
+        {#if !inTask}
+          <label class="check" title="改了左右手後，後面還沒確認的預填會重新判斷，該換手的一起換">
+            <input type="checkbox" checked={annotation.follow} onchange={(event) => annotation.setFollow(event.currentTarget.checked)} />
+            <span>
+              動態預填
+              <span class="field-hint help">照你改的手重新判斷後面的預填，確認過的不動。</span>
+            </span>
+          </label>
+          {#if !annotation.followReady && stats.prefilled > 0}
+            <!-- 關掉時留著這一行的位置：少一行，捲到底的面板會往下移，再點一次就按到上面那個開關。 -->
+            <p class="xsmall muted" style:visibility={annotation.follow ? null : 'hidden'}>
+              {session.desktop ? '動態預填要用 TemotoAI-3 分析的結果。' : '瀏覽器預覽沒有 Rust 核心，不能用動態預填。'}
+            </p>
+          {/if}
         {/if}
       </section>
     </div>
@@ -1362,7 +1410,7 @@
       <div class="list-head">
         <div class="head-layer head-filter" class:is-shut={picking} inert={picking}>
           <Dropdown
-            options={FILTERS}
+            options={filters}
             value={annotation.filter}
             onChange={(next) => (annotation.filter = next)}
             label="篩選"
@@ -1384,22 +1432,24 @@
           <div class="selection" role="toolbar" aria-label="選取的步驟">
             <span class="small selection-count">已選 <strong>{shownCount}</strong> 步</span>
             <span class="spacer"></span>
-            <button
-              class="btn pick-action"
-              disabled={!annotation.groupsAvailable || pickedNotes < 2}
-              onclick={groupPicked}
-              title={annotation.groupsAvailable ? '選到的 Notes 建成一組（可以不相連，至少兩顆）' : '目前的結果不是這筆紀錄的原文，無法分組'}
-            >
-              <Icon name="brackets" size={14} />分組
-            </button>
-            <button
-              class="btn pick-action"
-              disabled={!records.activeId || annotation.picked.length === 0}
-              onclick={branchFromPicked}
-              title="以選取中最早到最晚的步驟為範圍建立打法分支"
-            >
-              <Icon name="git-branch" size={14} />分支
-            </button>
+            {#if !inTask}
+              <button
+                class="btn pick-action"
+                disabled={!annotation.groupsAvailable || pickedNotes < 2}
+                onclick={groupPicked}
+                title={annotation.groupsAvailable ? '選到的 Notes 建成一組（可以不相連，至少兩顆）' : '目前的結果不是這筆紀錄的原文，無法分組'}
+              >
+                <Icon name="brackets" size={14} />分組
+              </button>
+              <button
+                class="btn pick-action"
+                disabled={!records.activeId || annotation.picked.length === 0}
+                onclick={branchFromPicked}
+                title="以選取中最早到最晚的步驟為範圍建立打法分支"
+              >
+                <Icon name="git-branch" size={14} />分支
+              </button>
+            {/if}
             <button
               class="btn btn--icon"
               class:is-open={menu?.fromBar}
@@ -1510,11 +1560,13 @@
               {row.text || '未標'}
             </span>
             <span class="flags xsmall">
+              {#if row.section !== null}<span class="badge badge--quiet">第 {row.section} 段</span>{/if}
               {#if row.differs}<span class="badge" title="與模型方案不同">≠模型</span>{/if}
               {#if row.doubt}<span class="badge badge--quiet">{CONFIDENCE_LABEL[row.doubt]}</span>{/if}
               {#if row.memo}<span class="badge badge--quiet" title={row.memo}>備註</span>{/if}
               {#if row.followed}<span class="badge">動態預填</span>
               {:else if row.prefilled}<span class="badge badge--quiet">預填</span>{/if}
+              {#if row.shaky}<span class="badge">沒把握</span>{/if}
               {#if row.pendingStart}<span class="badge">分支起點</span>{/if}
               {#if groupStartNote?.id === step.note.id && row.first}<span class="badge">分組第一顆</span>{/if}
               {#if row.first}
@@ -1524,7 +1576,13 @@
           </button>
         {/snippet}
         {#snippet empty()}
-          <p class="small muted empty">沒有符合條件的步驟。</p>
+          <p class="small muted empty">
+            {annotation.filter !== 'doubt' || annotation.followReady
+              ? '沒有符合條件的步驟。'
+              : session.desktop
+                ? '要用 TemotoAI-3 分析，才知道模型哪裡沒把握。'
+                : '瀏覽器預覽沒有 Rust 核心，看不出模型哪裡沒把握。'}
+          </p>
         {/snippet}
       </VirtualList>
     </div>
@@ -1540,7 +1598,7 @@
     {/if}
   {/if}
 
-  {#if view === 'branch' && session.chart && annotation.keysReady}
+  {#if page === 'branch' && session.chart && annotation.keysReady}
     <div class="upper scroll">
       <Deferred label="載入打法分支">
         <BranchPanel />
@@ -1548,7 +1606,7 @@
     </div>
   {/if}
 
-  {#if view === 'memo'}
+  {#if page === 'memo'}
     <section class="section stack">
       <label class="field">
         <span class="field-label">你的名字</span>
@@ -1633,7 +1691,7 @@
     </section>
   {/if}
 
-  {#if view === 'memo'}
+  {#if page === 'memo'}
     <section class="section stack-sm" aria-label="一次清除">
       <div class="section-title">一次清除</div>
       <p class="xsmall muted help">只影響目前這份譜面的標注。清除後可在提示上按「復原」。</p>
@@ -1665,7 +1723,7 @@
     </section>
   {/if}
 
-  {#if view === 'share'}
+  {#if page === 'share'}
     <section class="section stack-sm">
       <div class="section-title">分享這份標注</div>
       <p class="small muted help">標注連同原譜一起轉成標注檔（maimotion-hand-annotation），每顆 Note 一行。複製後可以直接貼給其他人，對方匯入就能合併。</p>
@@ -1708,7 +1766,7 @@
     </section>
   {/if}
 
-  {#if view === 'compare'}
+  {#if page === 'compare'}
     <section class="section stack-sm">
       <div class="section-title">和模型比對</div>
       <p class="small muted help">選一個模型，其餘照「參數」分頁的設定，分別求出模型最佳解與「照你的標注打」的最佳解。只用已確認的步驟：「確定」比手是否相同，「皆可」兩隻手都算吻合，「不確定」不列入（Slide 的起點與滑行分開看）。</p>

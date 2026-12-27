@@ -9,6 +9,7 @@ import type {
   PluginInfo,
   PluginPanel,
   PluginProgress,
+  PluginSaveSpec,
   PluginSelectRequest,
 } from '../lib/types';
 import { toasts } from './toasts.svelte';
@@ -36,6 +37,17 @@ const ATTACHED_POLL_MS = 2000;
 
 function message(error: unknown): string {
   return typeof error === 'string' ? error : error instanceof Error ? error.message : String(error);
+}
+
+function filters(name: string | null, extensions: readonly string[]) {
+  const known = extensions.filter((item) => item.length > 0);
+  return known.length > 0 ? { filters: [{ name: name ?? known.join('、'), extensions: known }] } : {};
+}
+
+/** 選存檔位置；取消是 null。 */
+async function pickSave(title: string, spec: PluginSaveSpec): Promise<string | null> {
+  const { save } = await import('@tauri-apps/plugin-dialog');
+  return await save({ title, defaultPath: spec.defaultName, ...filters(spec.filterName, spec.extensions) });
 }
 
 export class PluginManager {
@@ -175,32 +187,36 @@ export class PluginManager {
     }
   }
 
-  /** 按下外掛的動作（確認已在畫面上做過）：要存檔的先選位置，取消就不做。 */
+  /** 按下外掛的動作（確認已在畫面上做過）：要存檔、要讀檔的先選位置，取消就不做。 */
   async runAction(plugin: PluginInfo, action: PluginAction): Promise<void> {
     if (this.runs[plugin.id]) return;
     let savePath: string | undefined;
     if (action.save) {
-      const { save } = await import('@tauri-apps/plugin-dialog');
-      const extensions = action.save.extensions.filter((item) => item.length > 0);
-      const path = await save({
-        title: action.label,
-        defaultPath: action.save.defaultName,
-        ...(extensions.length > 0
-          ? { filters: [{ name: action.save.filterName ?? extensions.join('、'), extensions }] }
-          : {}),
-      });
+      const path = await pickSave(action.label, action.save);
       if (!path) return;
       savePath = path;
     }
-    await this.#run(plugin.id, plugin.name, action.id, action.label, { savePath });
+    let openPath: string | undefined;
+    if (action.open) {
+      const { open } = await import('@tauri-apps/plugin-dialog');
+      const { filterName, extensions } = action.open;
+      const path = await open({ multiple: false, directory: false, title: action.label, ...filters(filterName, extensions) });
+      if (typeof path !== 'string') return;
+      openPath = path;
+    }
+    await this.#run(plugin.id, plugin.name, action.id, action.label, { savePath, openPath });
   }
 
   /** 勾選對話框確認：以外掛指定的動作再執行一次。 */
   async confirmSelect(selection: string[]): Promise<void> {
     const pending = this.select;
     if (!pending || selection.length === 0) return;
+    const { action, title, save } = pending.request;
+    // 沒選存檔位置就留在勾選視窗，不用重新勾一次。
+    const savePath = save ? await pickSave(title, save) : undefined;
+    if (savePath === null) return;
     this.select = null;
-    await this.#run(pending.pluginId, pending.pluginName, pending.request.action, pending.request.title, { selection });
+    await this.#run(pending.pluginId, pending.pluginName, action, title, { savePath, selection });
   }
 
   async cancel(id: string): Promise<void> {
@@ -217,7 +233,7 @@ export class PluginManager {
     name: string,
     action: string,
     label: string,
-    options: { savePath?: string; selection?: string[] },
+    options: { savePath?: string; openPath?: string; selection?: string[] },
   ): Promise<void> {
     if (this.runs[id]) return;
     this.runs[id] = { done: 0, total: null, message: null, attached: false, cancelling: false };

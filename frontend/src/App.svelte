@@ -30,8 +30,10 @@
   import { errorLog } from './state/errorLog.svelte';
   import { markers } from './state/markers.svelte';
   import { annotation } from './state/annotation.svelte';
+  import { doubt } from './state/doubt.svelte';
   import { chartDraftRequest } from './state/dropImport.svelte';
   import { cancelGroup, markGroupAt } from './state/groups';
+  import { labelTask } from './state/labelTask.svelte';
   import { records } from './state/records.svelte';
   import type { ChartRecord } from './state/records.svelte';
   import { session } from './state/session.svelte';
@@ -47,7 +49,7 @@
 
   type Tab = 'solution' | 'note' | 'config' | 'view' | 'annotate';
 
-  const TABS: { id: Tab; label: string; icon: IconName }[] = [
+  const ALL_TABS: { id: Tab; label: string; icon: IconName }[] = [
     { id: 'solution', label: '方案', icon: 'compare' },
     { id: 'note', label: '逐項', icon: 'circle-dot' },
     { id: 'config', label: '參數', icon: 'sliders' },
@@ -85,10 +87,17 @@
 
   let tab = $state<Tab>('solution');
 
+  // 標記指示檔的曲目只讀譜、沒有模型的結果：只留顯示與標注，打開時直接切到標注。
+  const inTask = $derived(labelTask.current !== null);
+  const tabs = $derived(inTask ? ALL_TABS.filter(({ id }) => id === 'view' || id === 'annotate') : ALL_TABS);
+  $effect(() => {
+    if (inTask) tab = 'annotate';
+  });
+
   let tabSlot: HTMLElement | null = $state(null);
   let tabMeasure: HTMLElement | null = $state(null);
   /**
-   * 分頁列放不下時改成下拉選單。看不見的量尺把五個分頁照一般分段鈕的寬度排開（每顆左右各留 10px），
+   * 分頁列放不下時改成下拉選單。看不見的量尺把分頁照一般分段鈕的寬度排開（每顆左右各留 10px），
    * 側欄比它窄就切換；量的是實際字寬，換配色字型或字型晚載入也會重算。
    */
   let compactTabs = $state(false);
@@ -226,6 +235,12 @@
     annotation.bind(records.active);
   });
 
+  // 模型沒把握的地方：換了結果或候選方案就重新問核心。
+  $effect(() => {
+    void session.solution;
+    untrack(() => void doubt.refresh());
+  });
+
   // 影片同步視窗：譜面狀態、選到的音符與播放狀態都送過去。
   $effect(() => videoSync.start());
 
@@ -251,9 +266,9 @@
     untrack(() => videoSync.timeChanged(time));
   });
 
-  // 在盤面點到音符時，右側自動切到音符明細；正在標註時留在標註分頁。
+  // 在盤面點到音符時，右側自動切到音符明細；正在標註時留在標註分頁，標記指示檔的曲目一律到標註分頁。
   $effect(() => {
-    if (session.selectedNoteId && untrack(() => tab) !== 'annotate') tab = 'note';
+    if (session.selectedNoteId && untrack(() => tab) !== 'annotate') tab = untrack(() => inTask) ? 'annotate' : 'note';
   });
 
   // 參數改過但還沒重新生成：右下角常駐提醒，直到重新生成或還原參數。
@@ -514,14 +529,14 @@
             <Dropdown
               wide
               align="start"
-              options={TABS}
+              options={tabs}
               value={tab}
               onChange={(next) => (tab = next)}
               label="側欄面板"
             />
           {:else}
             <div class="seg" role="group" aria-label="側欄面板" use:segmented>
-              {#each TABS as item (item.id)}
+              {#each tabs as item (item.id)}
                 <button
                   class="tab seg-btn"
                   aria-pressed={tab === item.id}
@@ -534,7 +549,7 @@
             </div>
           {/if}
           <div class="seg seg--fit tab-measure" bind:this={tabMeasure} aria-hidden="true">
-            {#each TABS as item (item.id)}
+            {#each tabs as item (item.id)}
               <span class="seg-btn">
                 <Icon name={item.icon} size={14} />
                 {item.label}
