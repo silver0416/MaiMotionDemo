@@ -67,6 +67,7 @@ struct Whole {
     rescue: Option<Vec<RescueSpan>>,
     no_gap: bool,
     pair_press: bool,
+    follow_swaps: bool,
     /// 一手同按相鄰兩鍵的最後一次放寬重試；只有 pair_press 時才有差別。
     last_pass: bool,
 }
@@ -211,6 +212,7 @@ impl Walk {
                 rescue: rules.rescue.clone(),
                 no_gap: rules.no_gap,
                 pair_press: rules.pair_press,
+                follow_swaps: rules.follow_swaps,
                 last_pass: rules.pair_press && relaxed && leaves && c.hold_early_release,
             },
             notes: chart.notes.iter().map(own).collect(),
@@ -291,8 +293,8 @@ impl Walk {
 mod tests {
     use super::*;
 
-    /// Tap、Hold、Touch、Touch Hold、Slide 與 WiFi 都有的一段，接兩次。
-    const BAR: &str = "1,8,2,7,3h[4:1],6,4/5,1-5[4:1],8,2/7,B3,E5,C,1/B4,8,2h[8:3]/7,3,4,6w2[4:1],,,,5,1/8,3>6[4:1],2,B1/B2/B8,7,6-2[8:1]/3,5,Ch[4:1],1,8,4/5,2,7,3,6,";
+    /// Tap、Hold、Touch、Touch Hold、Slide、碰頭互換與 WiFi 都有的一段，接兩次。
+    const BAR: &str = "1,8,2,7,3h[4:1],6,4/5,1-5[4:1],8,2/7,B3,E5,C,1/B4,8,2h[8:3]/7,3,4,6w2[4:1],,,,5,1/8,3>6[4:1],2,B1/B2/B8,7,6-2[8:1]/3,5,Ch[4:1],1,8,1-5[4:1]/8-4[4:1],,,,4/5,2,7,3,6,";
 
     fn chart() -> Chart {
         crate::parse_chart(&format!("(150){{8}}{BAR}{BAR}E"), 0.0)
@@ -307,11 +309,14 @@ mod tests {
         }
     }
 
-    /// 照這個方案的手限制每一顆；中途換手的 Slide 與 WiFi 不限制，和 Temoto 一樣。
-    fn follow(solution: &Solution) -> HandRules {
+    /// 照基座的手限制每一顆；中途換手的 Slide 與 WiFi 不限制，和 Temoto 一樣。
+    fn follow(chart: &Chart, c: &SolverConfig) -> HandRules {
+        let base = without_easing_swaps(|| solve(chart, c)).unwrap();
+        let solution = &base[0];
         let mut rules = HandRules {
             rescue: Some(solution.rescued.clone()),
             no_gap: true,
+            follow_swaps: true,
             ..HandRules::default()
         };
         for a in &solution.assignments {
@@ -336,19 +341,11 @@ mod tests {
         }
     }
 
-    fn other(hand: Hand) -> Hand {
-        if hand == Hand::L {
-            Hand::R
-        } else {
-            Hand::L
-        }
-    }
-
     /// 一直換限制重解：做得到、做不到的結果（手順、軌跡、成本、提醒、停在哪裡）都和每次從頭解一樣。
     #[test]
     fn carrying_on_matches_starting_over() {
         let (chart, c) = (chart(), config());
-        let mut rules = follow(&solve(&chart, &c).unwrap()[0]);
+        let mut rules = follow(&chart, &c);
         let ids: Vec<String> = chart.notes.iter().map(|n| n.id.clone()).collect();
         let mut retrying = Retrying::new(&chart, &c);
         let mut seed = 7u64;
@@ -358,7 +355,7 @@ mod tests {
                 .wrapping_add(1442695040888963407);
             (seed >> 33) as usize % n
         };
-        let (mut done, mut stuck) = (0, 0);
+        let (mut done, mut stuck, mut swapped) = (0, 0, 0);
         for round in 0..24 {
             let result = retrying.solve(&rules);
             assert_eq!(
@@ -367,8 +364,9 @@ mod tests {
                 "第 {round} 次"
             );
             let near = match &result {
-                Ok(_) => {
+                Ok(solutions) => {
                     done += 1;
+                    swapped += usize::from(solutions[0].handovers.iter().any(|h| h.swap));
                     None
                 }
                 Err(e) => {
@@ -390,26 +388,57 @@ mod tests {
                     for _ in 0..3 {
                         let id = &ids[pick(ids.len())];
                         if let Some(hand) = rules.contact.get_mut(id) {
-                            *hand = other(*hand);
+                            *hand = hand.other();
                         }
                         if let Some(hands) = rules.track.get_mut(id) {
-                            hands[0].1 = other(hands[0].1);
+                            hands[0].1 = hands[0].1.other();
                         }
                     }
                 }
             }
         }
         assert!(
-            done >= 4 && stuck >= 4,
-            "做得到 {done} 次、做不到 {stuck} 次"
+            done >= 4 && stuck >= 4 && swapped > 0,
+            "做得到 {done} 次（有互換 {swapped} 次）、做不到 {stuck} 次"
         );
+    }
+
+    /// 手一顆都沒換、只換了 follow_swaps 也不能沿用前一次走過的。候選只留一條，留下的那條有互換。
+    #[test]
+    fn changing_how_swaps_are_followed_starts_over() {
+        let (chart, mut c) = (chart(), config());
+        let mut rules = follow(&chart, &c);
+        c.beam_width = 1;
+        // 基座讓 1-5/8-4 交叉著出發，碰頭之後才不交叉；反過來就要靠互換
+        let pairs = chart.notes.iter().filter(|n| {
+            n.kind == "slide"
+                && chart
+                    .notes
+                    .iter()
+                    .any(|m| m.kind == "slide" && m.button == 8 && m.time_seconds == n.time_seconds)
+        });
+        for n in pairs {
+            let hand = if n.button == 8 { Hand::L } else { Hand::R };
+            rules.contact.insert(n.id.clone(), hand);
+            rules
+                .track
+                .insert(n.id.clone(), vec![(f64::NEG_INFINITY, hand)]);
+        }
+        let mut retrying = Retrying::new(&chart, &c);
+        let swaps = [true, false, true].map(|follow_swaps| {
+            rules.follow_swaps = follow_swaps;
+            let result = retrying.solve(&rules);
+            assert_eq!(told(&result), told(&solve_constrained(&chart, &c, &rules)));
+            result.is_ok_and(|s| s[0].handovers.iter().any(|h| h.swap))
+        });
+        assert_eq!(swaps, [true, false, true]);
     }
 
     /// 只重走改過的地方之後：前面留下的 beam 是同一份。停在改過的地方之前的，連走都不走。
     #[test]
     fn only_what_follows_the_change_is_walked_again() {
         let (chart, c) = (chart(), config());
-        let mut rules = follow(&solve(&chart, &c).unwrap()[0]);
+        let mut rules = follow(&chart, &c);
         let mut retrying = Retrying::new(&chart, &c);
         let marks = |retrying: &Retrying| -> Vec<Rc<Mark>> {
             retrying
@@ -425,7 +454,7 @@ mod tests {
                 .find(|n| n.time_seconds > at - EPS)
                 .unwrap();
             let hand = rules.contact.get_mut(&note.id).unwrap();
-            *hand = other(*hand);
+            *hand = hand.other();
             note.time_seconds
         };
         retrying.solve(&rules).unwrap();

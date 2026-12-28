@@ -1482,7 +1482,10 @@ struct Constraint {
 }
 
 fn build_rules(constraints: &[Constraint]) -> HandRules {
-    let mut rules = HandRules::default();
+    let mut rules = HandRules {
+        follow_swaps: true,
+        ..HandRules::default()
+    };
     for k in constraints.iter().filter(|k| k.active) {
         if k.track {
             rules
@@ -1625,11 +1628,14 @@ pub fn solve_with_outlook(
     let base_name = model.base_label();
     let head = model.note_head();
     let run = || -> Result<(Vec<Solution>, Option<HandOutlook>), Diagnostic> {
-        let mut base = if partial {
-            solver::solve_partial(chart, c)?
-        } else {
-            solver::solve(chart, c)?
+        let solve_base = || {
+            if partial {
+                solver::solve_partial(chart, c)
+            } else {
+                solver::solve(chart, c)
+            }
         };
+        let mut base = solver::without_easing_swaps(solve_base)?;
         let Some(top) = base.first() else {
             return Ok((base, None));
         };
@@ -1676,6 +1682,8 @@ pub fn solve_with_outlook(
             constraints,
         }) = solved
         else {
+            // 給模型看的基座碰頭時不互換；要拿來當結果的和單獨用基座時一樣
+            base = solve_base().unwrap_or(base);
             for s in &mut base {
                 s.warnings.insert(
                     0,
@@ -1765,18 +1773,10 @@ fn model_constraints(
 /// 每顆都照基座的手。
 fn back_to_base(mut constraints: Vec<Constraint>) -> Vec<Constraint> {
     for k in constraints.iter_mut().filter(|k| k.flipped) {
-        k.hand = other_hand(k.hand);
+        k.hand = k.hand.other();
         k.flipped = false;
     }
     constraints
-}
-
-fn other_hand(hand: Hand) -> Hand {
-    if hand == Hand::R {
-        Hand::L
-    } else {
-        Hand::R
-    }
 }
 
 /// 第二段要換手的步驟（`changes`）改進限制裡，第一段拿掉的也重新加回；沒有限制的

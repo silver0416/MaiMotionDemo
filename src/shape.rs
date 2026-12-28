@@ -254,8 +254,11 @@ impl ShapeInput {
         order: &[usize],
         members: &[Vec<[f32; 2]>],
     ) -> Self {
+        // 滑行看開始滑的手：指派是照左右手排的，中途換過手的要依時間取第一段
         let mut hands = std::collections::HashMap::new();
-        for a in &solution.assignments {
+        let mut assignments: Vec<_> = solution.assignments.iter().collect();
+        assignments.sort_by(|a, b| a.start_seconds.total_cmp(&b.start_seconds));
+        for a in assignments {
             hands
                 .entry((a.note_id.as_str(), a.part == "slide"))
                 .or_insert(if a.hand == Hand::R { 1i8 } else { -1 });

@@ -348,3 +348,36 @@ fn rescue_starts_one_second_back_wherever_the_snapshots_are() {
     // 只用指定範圍的（TemotoAI 重解）沒有自己補救
     assert_eq!(Rescue::new(0, rescue.spans).limit_code(), "search_limit");
 }
+/// 餵給 Temoto 的基座碰頭時照舊各滑各的，解完開關要恢復原狀。
+#[test]
+fn the_base_shown_to_the_models_does_not_swap_to_uncross() {
+    let chart = parse_chart("(120){4}1-5[4:1]/8-4[4:1],,,E", 0.)
+        .unwrap()
+        .chart;
+    let handovers = || {
+        solve(&chart, &SolverConfig::v3()).unwrap()[0]
+            .handovers
+            .len()
+    };
+    assert_eq!(without_easing_swaps(handovers), 0);
+    assert_eq!(handovers(), 2);
+}
+/// 限制的是開始滑的手時（follow_swaps），互換之後該用的手跟著對調；標註不設，整條都要是那隻手。
+#[test]
+fn a_fixed_starting_hand_follows_the_swap() {
+    let c = SolverConfig::v3();
+    let chart = parse_chart("(120){4}1-5[4:1]/8-4[4:1],,,E", 0.)
+        .unwrap()
+        .chart;
+    let hands = [Hand::R, Hand::L].map(|hand| vec![(f64::NEG_INFINITY, hand)]);
+    let ids = chart.notes.iter().map(|n| n.id.clone());
+    let mut rules = HandRules {
+        track: ids.zip(hands).collect(),
+        ..HandRules::default()
+    };
+    for (follow_swaps, handovers) in [(false, 0), (true, 2)] {
+        rules.follow_swaps = follow_swaps;
+        let solutions = solve_constrained(&chart, &c, &rules).unwrap();
+        assert_eq!(solutions[0].handovers.len(), handovers);
+    }
+}

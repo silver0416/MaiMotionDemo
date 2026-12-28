@@ -101,6 +101,12 @@ const MAX_TASKS: usize = 50_000;
 /// 兩條 Slide 要多近才算「碰頭」。必須近到可以視為同一點，兩手才能原地互換目的地
 /// 而不產生軌跡跳動；只是空間交叉、時間錯開的不算。
 const MEET_TOLERANCE: f64 = 1e-6;
+/// 碰頭時要不要互換（見 swap_eases）：不換的話之後平均交叉超過 SWAP_CROSSING 才換（盤面半徑 1），互換時
+/// 手要多轉的角度每 90 度再加 SWAP_TURN。依標記者標過中途換手的譜面歸納，是 Demo 假設。
+const SWAP_CROSSING: f64 = 0.04;
+const SWAP_TURN: f64 = 0.33;
+/// 比碰頭前後的方向時，往前、往後各看兩條都在滑的時間的這個比例。
+const SWAP_REACH: f64 = 0.04;
 /// 兩條 Slide 的星星要多近才算重疊、可由同一隻手一起畫（盤面半徑 1）。同一圈上同方向等速的
 /// 星星只差路徑取樣的折線誤差；這個距離遠小於感應區，是 Demo 假設。
 const CARRY_TOLERANCE: f64 = 0.05;
@@ -748,15 +754,17 @@ fn route_track(
     Some(range_samples(route, u0, u1, begin, end))
 }
 
+fn slide_path<'a>(chart: &'a Chart, note: &Note) -> &'a SlidePath {
+    let mut paths = chart.paths.iter();
+    paths
+        .find(|p| Some(&p.id) == note.path_id.as_ref())
+        .unwrap()
+}
+
 /// 依照準時追蹤的排程，某條 Slide 在 time 當下的位置。
 fn slide_point(chart: &Chart, note: &Note, time: f64) -> Point {
-    let path = chart
-        .paths
-        .iter()
-        .find(|p| Some(&p.id) == note.path_id.as_ref())
-        .unwrap();
     let (start, end) = (note.motion_start.unwrap(), note.motion_end.unwrap());
-    path.at((time - start) / (end - start))
+    slide_path(chart, note).at((time - start) / (end - start))
 }
 
 /// 兩條 Slide「碰頭」的時刻：同一瞬間經過同一點。只有真的重合才算，
@@ -803,6 +811,32 @@ fn meetings(chart: &Chart, c: &SolverConfig) -> Vec<(usize, usize, f64)> {
     out
 }
 
+/// 兩條同時起訖的 Slide，起點上又都有同一刻的 Tap、而且 Tap 因為浮點誤差排在前面時（見 solve_in_order），
+/// 兩手會先拍完才接上：剩下的路壓縮在剩下的時間裡走完，實際碰頭跟著晚一點。只算換了比較順手的碰頭。
+fn late_meeting(chart: &Chart, c: &SolverConfig, i: usize, j: usize, time: f64) -> Option<f64> {
+    if !c.is_v3() || !EASING_SWAPS.with(Cell::get) {
+        return None;
+    }
+    let (a, b) = (&chart.notes[i], &chart.notes[j]);
+    let (start, end) = (a.motion_start?, a.motion_end?);
+    let pickup = start + c.contact_seconds;
+    let tapped = |slide: &Note| {
+        chart.notes.iter().any(|n| {
+            n.has_head
+                && n.button == slide.button
+                && n.touch_area.is_none()
+                && (n.time_seconds - start).abs() < EPS
+        })
+    };
+    ((b.motion_start? - start).abs() < EPS
+        && (b.motion_end? - end).abs() < EPS
+        && pickup < end - EPS
+        && tapped(a)
+        && tapped(b)
+        && (swap_eases(chart, i, j, time) || swap_eases(chart, j, i, time)))
+    .then(|| pickup + (time - start) / (end - start) * (end - pickup))
+}
+
 fn tasks(chart: &Chart, c: &SolverConfig) -> Result<Vec<Task>, Diagnostic> {
     // 先算出每條 Slide 的 checkpoint 時間，再把兩條 Slide 的碰頭時刻插進去，
     // 讓 beam 在那一刻剛好有機會讓兩手互換目的地。
@@ -846,6 +880,10 @@ fn tasks(chart: &Chart, c: &SolverConfig) -> Result<Vec<Task>, Diagnostic> {
         for (i, j, t) in meetings(chart, c) {
             schedule[i].push(t);
             schedule[j].push(t);
+            if let Some(late) = late_meeting(chart, c, i, j, t) {
+                schedule[i].push(late);
+                schedule[j].push(late);
+            }
         }
     }
     // 被帶著畫的 Slide 在帶它的那條結束時接回自己的路徑，這一刻要切開。
@@ -1201,6 +1239,47 @@ fn follow_lead(before: &State, after: &mut State, lead: usize, followers: &[usiz
     }
 }
 
+/// 兩條 Slide 在 `time` 碰頭時，互換會不會比較順手：不換的話，之後兩條都還在滑的這段平均交叉多少
+/// （左手 x 減右手 x），對上互換時兩手平均要多轉的角度。之後沒什麼交叉，或換了幾乎要原路折返的不換。
+fn swap_eases(chart: &Chart, left: usize, right: usize, time: f64) -> bool {
+    let tracks = [left, right].map(|i| {
+        let n = &chart.notes[i];
+        let path = slide_path(chart, n);
+        (path, n.motion_start.unwrap(), n.motion_end.unwrap())
+    });
+    let from = tracks[0].1.max(tracks[1].1);
+    let to = tracks[0].2.min(tracks[1].2);
+    if to <= time + EPS {
+        return false;
+    }
+    let at = |k: usize, t: f64| {
+        let (path, start, end) = tracks[k];
+        path.at((t - start) / (end - start))
+    };
+    const PARTS: usize = 64;
+    let crossed = (0..PARTS)
+        .map(|k| time + (to - time) * (k as f64 + 0.5) / PARTS as f64)
+        .map(|t| at(0, t).x - at(1, t).x)
+        .sum::<f64>()
+        / PARTS as f64;
+    // 碰頭前後各走一小段的方向
+    let reach = SWAP_REACH * (to - from);
+    let heading = |k: usize, a: f64, b: f64| {
+        let (p, q) = (at(k, a.max(from)), at(k, b.min(to)));
+        (q.y - p.y).atan2(q.x - p.x)
+    };
+    let [before, after] =
+        [(time - reach, time), (time, time + reach)].map(|(a, b)| [0, 1].map(|k| heading(k, a, b)));
+    let turn = |a: f64, b: f64| {
+        let d = (a - b).abs();
+        d.min(std::f64::consts::TAU - d)
+    };
+    let stay = turn(before[0], after[0]) + turn(before[1], after[1]);
+    let swap = turn(before[0], after[1]) + turn(before[1], after[0]);
+    let more = ((swap - stay) / 2.0).max(0.0);
+    crossed > SWAP_CROSSING + SWAP_TURN * more / std::f64::consts::FRAC_PI_2
+}
+
 /// 兩手在同一點碰頭時，原地互換各自要追的 Slide。兩手位置相同，交換之後軌跡仍然連續，
 /// 因此不需要任何移動 —— 這正是玩家在對穿的 Slide 上避免手臂交叉的作法。
 fn swap_at(state: &State, time: f64, chart: &Chart, c: &SolverConfig) -> Option<State> {
@@ -1224,11 +1303,27 @@ fn swap_at(state: &State, time: f64, chart: &Chart, c: &SolverConfig) -> Option<
     if first_hand == second_hand {
         return None;
     }
+    // V3 平常接上之後就由同一隻手滑完，另一手有需求才交接（見 assign_once）；碰頭互換不用移動，
+    // 不換的話之後會一路交叉時也換。
+    let eases = || {
+        let n = &chart.notes[first];
+        let (start, end) = (n.motion_start?, n.motion_end?);
+        let pickup = *state.engaged.get(&first)?;
+        // 晚一點接上的，換算回星星碰頭的時刻
+        let met = start + (time - pickup) / (end - pickup) * (end - start);
+        let (left, right) = if first_hand == Hand::L {
+            (first, second)
+        } else {
+            (second, first)
+        };
+        Some(EASING_SWAPS.with(Cell::get) && swap_eases(chart, left, right, met))
+    };
     if c.is_v3()
         && ![first, second].iter().any(|note| {
             has_upcoming_contact(chart, *note, time)
                 || state.forced_handovers.contains(&chart.notes[*note].id)
         })
+        && !eases().unwrap_or(false)
     {
         return None;
     }
@@ -3496,6 +3591,9 @@ pub struct HandRules {
     /// 剛好在同一刻才空出來的手，平常也可以滑過去、提早放手或讓 Touch 晚一點接觸（見 State::no_gap）。
     /// Temoto 照修正後的手重解時用：手已經固定，不會多展開，該一隻手刷過去的修正才不會被當成做不到。
     pub no_gap: bool,
+    /// 兩條 Slide 碰頭互換之後，該由哪隻手滑也跟著對調。Temoto 只決定開始滑的手，所以要設；
+    /// 標註會寫明換手時刻，不設。
+    pub follow_swaps: bool,
 }
 
 /// 標註的換手時刻與模型 checkpoint 對不齊，前後這段時間內兩手都算符合。
@@ -3515,7 +3613,8 @@ impl HandRules {
         }
     }
 
-    fn allows(&self, a: &Assignment) -> bool {
+    /// `hand` 是拿來比對的手：照 follow_swaps 求解時，互換過的 Slide 是開始滑的那隻手。
+    fn allows(&self, a: &Assignment, hand: Hand) -> bool {
         if a.part == "slide" {
             let Some(schedule) = self.track.get(&a.note_id) else {
                 return true;
@@ -3538,11 +3637,11 @@ impl HandRules {
                 .last()
                 .unwrap_or(&schedule[0])
                 .1;
-            return a.hand == expected;
+            return hand == expected;
         }
         self.contact
             .get(&a.note_id)
-            .is_none_or(|hand| *hand == a.hand)
+            .is_none_or(|expected| *expected == hand)
     }
 
     /// 這一組新增的指派裡不符合標註的音符（不重複）；擱著的標記（aside）不算。
@@ -3554,13 +3653,30 @@ impl HandRules {
                 break;
             };
             let a = &link.value;
-            if !aside.contains(&a.note_id) && !self.allows(a) && !out.contains(&a.note_id) {
+            let hand = if self.follow_swaps && a.part == "slide" && swapped(state, a) {
+                a.hand.other()
+            } else {
+                a.hand
+            };
+            if !aside.contains(&a.note_id) && !self.allows(a, hand) && !out.contains(&a.note_id) {
                 out.push(a.note_id.clone());
             }
             cursor = link.prev.head.as_ref();
         }
         out
     }
+}
+
+/// 這段滑行開始之前，這條 Slide 是不是碰頭互換過奇數次，手和開始滑的時候對調了。
+fn swapped(state: &State, slide: &Assignment) -> bool {
+    let mut odd = false;
+    let mut cursor = state.handovers.head.as_ref();
+    while let Some(link) = cursor {
+        let h = &link.value;
+        odd ^= h.swap && h.note_id == slide.note_id && h.start_seconds <= slide.start_seconds + EPS;
+        cursor = link.prev.head.as_ref();
+    }
+    odd
 }
 
 /// 同樣的限制，但哪裡走不下去都不補救。補救成功以後還要把後面走完，也可能因此算到上限；這時改用
@@ -4152,6 +4268,17 @@ pub fn trace_v3(chart: &Chart, c: &SolverConfig) -> Result<Vec<String>, Diagnost
 thread_local! {
     /// 整首照標準順序重解：同一刻的任務一律先照 group_order 展開，整組走不通才用原順序。
     static CANONICAL_ORDER: Cell<bool> = const { Cell::new(false) };
+    /// V3 碰頭時可不可以只為了不交叉而互換（見 swap_eases）；Temoto 解基座時關掉。
+    static EASING_SWAPS: Cell<bool> = const { Cell::new(true) };
+}
+
+/// 在 `run` 裡求解時，V3 碰頭只在之後還有別的接觸要接時才互換。Temoto 的模型是看這樣的基座手順
+/// 學的，餵給它的基座維持原樣；照它選的手重解時才開放。
+pub(crate) fn without_easing_swaps<T>(run: impl FnOnce() -> T) -> T {
+    let previous = EASING_SWAPS.with(|flag| flag.replace(false));
+    let result = run();
+    EASING_SWAPS.with(|flag| flag.set(previous));
+    result
 }
 
 /// 照放寬鏈求解；補救過才算到上限時，改用不補救的方式重來（見 unrescued）。

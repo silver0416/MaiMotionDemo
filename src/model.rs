@@ -697,6 +697,12 @@ pub enum Hand {
     R,
 }
 impl Hand {
+    pub fn other(self) -> Self {
+        match self {
+            Self::L => Self::R,
+            Self::R => Self::L,
+        }
+    }
     pub fn index(self) -> usize {
         if self == Self::L {
             0

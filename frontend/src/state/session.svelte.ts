@@ -106,8 +106,9 @@ interface CachedAnalysis {
  * stuck-rescue-16：走不下去時先退回前一小段、放寬接法重走，原本略過或算到上限的譜面多半整首走得通；
  *   重複寫的 WiFi 與一次出發的一整把 Slide 只畫一次，沒寫長度的 Touch Hold 照 Touch 處理。
  * time-limit-17：一輪最多算 60 秒（原本 20 秒）；之前算到上限而沒有結果的譜要重算，其餘結果不變。
+ * meeting-swap-18：兩條滑星碰頭時，不換手就會一路交叉的改成兩手互換；開始滑的手與其他音符幾乎不變。
  */
-export const SOLVER_REVISION = 'time-limit-17';
+export const SOLVER_REVISION = 'meeting-swap-18';
 
 /**
  * 個別評分方式的修訂號，只併入該版的快取鍵，不影響其他版本已存在的快取。
