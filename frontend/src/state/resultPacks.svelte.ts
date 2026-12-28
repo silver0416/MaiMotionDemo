@@ -5,7 +5,7 @@
 import { chartKey } from '../lib/api';
 import { DEFAULT_DRAFT, configEquals, projectConfig } from '../lib/contract';
 import { STORE_RESULTS, dbDelete, dbGetAll, dbPut } from '../lib/db';
-import { PACK_INDEX, parsePackIndex, type PackIndex } from '../lib/resultPack';
+import { PACK_INDEX, isOlder, parsePackIndex, type PackIndex } from '../lib/resultPack';
 import type { SolverConfig } from '../lib/types';
 import { zipEntries, zipText, type ZipEntry } from '../lib/zip';
 
@@ -37,8 +37,14 @@ class ResultPacks {
     });
   }
 
-  /** 匯入手順檔；同一份再匯入一次就換成新的。errors 是不能用的檔案，saved 是存進了資料庫、下次打開還在。 */
-  async add(files: readonly File[]): Promise<{ added: { pack: ResultPack; saved: boolean }[]; errors: string[] }> {
+  /**
+   * 匯入手順檔；同一份再匯入一次就換成新的。errors 是不能用的檔案（包含比 current 這個修訂號舊的），
+   * saved 是存進了資料庫、下次打開還在。
+   */
+  async add(
+    files: readonly File[],
+    current: string,
+  ): Promise<{ added: { pack: ResultPack; saved: boolean }[]; errors: string[] }> {
     await this.#ready;
     const added: { pack: ResultPack; saved: boolean }[] = [];
     const errors: string[] = [];
@@ -47,6 +53,8 @@ class ResultPacks {
         const index = (await zipEntries(file)).get(PACK_INDEX);
         const parsed = parsePackIndex(index ? await zipText(file, index) : '');
         if (!parsed.ok) throw new Error(parsed.error);
+        const { app, revision } = parsed.index;
+        if (isOlder(revision, current)) throw new Error(`這是 v${app} 算的，已經過期，請改用新的手順檔。`);
         const pack: ResultPack = { ...parsed.index, addedAt: Date.now(), file };
         this.packs = [pack, ...this.packs.filter((other) => other.id !== pack.id)];
         added.push({ pack, saved: await dbPut(STORE_RESULTS, pack) });
@@ -57,10 +65,14 @@ class ResultPacks {
     return { added, errors };
   }
 
-  /** 這張譜用這組參數算好的結果（核心存下來的原樣）；沒有時是 null。 */
-  async find(source: string, config: SolverConfig): Promise<{ pack: ResultPack; result: unknown } | null> {
+  /** 這張譜用這組參數算好的結果（核心存下來的原樣）；沒有、或只有比 current 這個修訂號舊的時是 null。 */
+  async find(
+    source: string,
+    config: SolverConfig,
+    current: string,
+  ): Promise<{ pack: ResultPack; result: unknown } | null> {
     await this.#ready;
-    const packs = this.packs.filter((pack) => sameConfig(pack, config));
+    const packs = this.packs.filter((pack) => !isOlder(pack.revision, current) && sameConfig(pack, config));
     const key = packs.length > 0 ? await chartKey(source) : null;
     if (!key) return null;
     for (const pack of packs) {

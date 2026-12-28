@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { deflateRawSync } from 'node:zlib';
-import { parsePackIndex } from '../src/lib/resultPack.ts';
+import { isOlder, parsePackIndex } from '../src/lib/resultPack.ts';
 import { zipEntries, zipText } from '../src/lib/zip.ts';
 
 /** 最小的 zip：每個檔案一段開頭加內容，最後是目錄。 */
@@ -87,4 +88,25 @@ test('目錄讀得回來；別種檔案與比較新的格式會說明', () => {
   assert.match(bad({ ...INDEX, charts: [] }), /沒有譜面/);
   assert.match(bad({ ...INDEX, charts: [{ file: 'x' }] }), /格式/);
   assert.match(bad({ ...INDEX, revision: undefined }), /格式/);
+});
+
+test('舊版算的手順認得出來，比較新的照用', () => {
+  const now = 'meeting-swap-18+v3-11';
+  assert.equal(isOlder(now, now), false);
+  // 求解或評分有任何一段比較小，結果就可能不同；數字不是照字面比大小。
+  for (const old of ['time-limit-17+v3-11', 'meeting-swap-18+v3-10', 'later-19+v3-10', 'hold-full-8+v3-11']) {
+    assert.equal(isOlder(old, now), true, old);
+  }
+  for (const newer of ['later-19+v3-11', 'meeting-swap-18+v3-12', 'later-100+v3-11']) {
+    assert.equal(isOlder(newer, now), false, newer);
+  }
+  // 看不懂的也重新分析。
+  for (const odd of ['', 'a+b', 'meeting-swap-18']) assert.equal(isOlder(odd, now), true, odd);
+});
+
+test('目前的修訂號結尾都是數字，不然手順檔會全部當成過期', () => {
+  const session = readFileSync(new URL('../src/state/session.svelte.ts', import.meta.url), 'utf8');
+  for (const name of ['SOLVER_REVISION', 'SCORING_REVISION']) {
+    assert.match(session, new RegExp(`export const ${name} = '[^']*\\d';`), name);
+  }
 });

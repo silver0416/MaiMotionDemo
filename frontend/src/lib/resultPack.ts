@@ -26,6 +26,16 @@ export interface PackIndex {
   charts: PackChart[];
 }
 
+/** 修訂號每一段結尾的數字，例如 `time-limit-17+v3-11` 是 17 和 11；結果會變的時候加一，只增不減。 */
+const steps = (revision: string): number[] =>
+  revision.split('+').map((part) => Number(/\d+$/.exec(part)?.[0] ?? NaN));
+
+/** 是不是比目前的版本舊；舊版算的不再使用，要重新分析。看不懂的修訂號也當成舊的。 */
+export function isOlder(revision: string, current: string): boolean {
+  const theirs = steps(revision);
+  return steps(current).some((ours, index) => !(theirs[index] >= ours));
+}
+
 type Parsed = { ok: true; index: PackIndex } | { ok: false; error: string };
 
 const isText = (value: unknown): value is string => typeof value === 'string';

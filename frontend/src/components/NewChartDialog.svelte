@@ -313,7 +313,7 @@
       toasts.show({
         id: 'records-import',
         tone: placed > 0 ? 'warn' : 'error',
-        title: placed > 0 ? `${errors.length} 項沒有匯入` : '沒有可匯入的標記檔',
+        title: placed > 0 ? `${errors.length} 項沒有匯入` : '沒有可匯入的檔案',
         body: errors.join('；'),
       });
     }

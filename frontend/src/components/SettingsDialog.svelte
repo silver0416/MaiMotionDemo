@@ -49,6 +49,7 @@
   import { annotation } from '../state/annotation.svelte';
   import { copyText, versionInfoLines } from '../lib/debug';
   import { reducedMotion } from '../lib/press';
+  import { isOlder } from '../lib/resultPack';
   import { FAILURE_KIND_LABEL, errorLog } from '../state/errorLog.svelte';
   import { releaseNotes } from '../state/releaseNotes.svelte';
   import { updateState } from '../state/update.svelte';
@@ -57,7 +58,7 @@
   import { resultPacks, type ResultPack } from '../state/resultPacks.svelte';
   import { records } from '../state/records.svelte';
   import { exportPrefs } from '../state/exportPrefs.svelte';
-  import { SOLVER_REVISION, session } from '../state/session.svelte';
+  import { RESULT_REVISION, SOLVER_REVISION, session } from '../state/session.svelte';
   import { toasts } from '../state/toasts.svelte';
   import { VideoLibrary } from '../state/videoLibrary.svelte';
   import { formatDuration } from '../lib/video';
@@ -1161,14 +1162,22 @@
 
       {#each resultPacks.packs as pack (pack.id)}
         {@const asking = confirming === `pack:${pack.id}`}
+        {@const outdated = isOlder(pack.revision, RESULT_REVISION)}
         <div class="data-row" class:is-confirming={asking}>
           <div class="data-text">
-            <div class="data-title">手順檔「{pack.title}」</div>
+            <div class="data-title">
+              <span>手順檔「{pack.title}」</span>
+              {#if outdated}<span class="badge badge--quiet">已過期</span>{/if}
+            </div>
             <p class="xsmall muted mono usage">
               <span>{pack.songs} 首・{pack.charts.length} 張・{formatBytes(pack.file.size)}</span>
               <span>v{pack.app} 計算</span>
             </p>
-            <p class="field-hint help">載入這些譜面時直接顯示算好的手順，不用再分析。移除後照常分析，譜面紀錄與標注不受影響。</p>
+            <p class="field-hint help">
+              {outdated
+                ? '這份是舊版算的，載入這些譜面時會用目前的版本重新分析。可以移除，譜面紀錄與標注不受影響。'
+                : '載入這些譜面時直接顯示算好的手順，不用再分析。移除後照常分析，譜面紀錄與標注不受影響。'}
+            </p>
           </div>
           <div class="data-actions">
             {#if asking}

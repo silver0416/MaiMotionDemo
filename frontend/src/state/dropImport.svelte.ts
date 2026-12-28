@@ -10,7 +10,7 @@ import { labelTask } from './labelTask.svelte';
 import { records, sourceHeading } from './records.svelte';
 import { importRequest, parseImportTexts } from './recordsIO.svelte';
 import { isPackFile, resultPacks, sameConfig } from './resultPacks.svelte';
-import { session } from './session.svelte';
+import { RESULT_REVISION, session } from './session.svelte';
 import { toasts } from './toasts.svelte';
 
 /** 譜面文字檔接受的副檔名；沒有副檔名的也當文字檔試讀。 */
@@ -220,7 +220,7 @@ export async function takeTasks(files: ReadFile[]): Promise<{ rest: ReadFile[]; 
 
 /** 匯入手順檔並說明匯入了什麼；added 是匯入幾份，errors 是不能用的檔案。 */
 export async function takePacks(files: readonly File[]): Promise<{ added: number; errors: string[] }> {
-  const { added, errors } = await resultPacks.add(files);
+  const { added, errors } = await resultPacks.add(files, RESULT_REVISION);
   for (const { pack, saved } of added) {
     const id = `result-pack:${pack.id}`;
     const title = `已匯入 ${pack.songs} 首、${pack.charts.length} 張譜的手順`;

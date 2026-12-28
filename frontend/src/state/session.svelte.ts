@@ -131,8 +131,8 @@ export const SOLVER_REVISION = 'meeting-swap-18';
  */
 export const SCORING_REVISION = 'v3-11';
 
-/** 兩個修訂號合起來；手順檔的 revision 也是這個，不同就是別的版本算的。 */
-const RESULT_REVISION = `${SOLVER_REVISION}+${SCORING_REVISION}`;
+/** 兩個修訂號合起來，結尾都要是數字；手順檔的 revision 也是這個，比較小的是舊版算的，不再使用。 */
+export const RESULT_REVISION = `${SOLVER_REVISION}+${SCORING_REVISION}`;
 
 /** 快取鍵：核心版本＋求解修訂＋原文雜湊＋起始秒數＋已投影的參數。任一項不同就重新分析。 */
 async function cacheKey(
@@ -414,8 +414,8 @@ export class Session {
         fromCache: true,
       });
       const { app, revision } = stored.pack;
-      const older = revision === RESULT_REVISION ? '' : `這是 v${app} 算的，要用目前的版本重算請按「重新生成」`;
-      this.#announce(stored.response, '已載入算好的手順', older);
+      const newer = revision === RESULT_REVISION ? '' : `這是 v${app} 算的，要用目前的版本重算請按「重新生成」`;
+      this.#announce(stored.response, '已載入算好的手順', newer);
       return stored.response;
     }
     this.phase = 'analyzing';
@@ -517,12 +517,12 @@ export class Session {
     return this.analyze(source, undefined, false);
   }
 
-  /** 匯入的手順檔裡這張譜算好的結果；沒有、參數不同或讀不出來時是 null，照常分析。 */
+  /** 匯入的手順檔裡這張譜算好的結果；沒有、舊版算的、參數不同或讀不出來時是 null，照常分析。 */
   async #openStored(request: AnalyzeRequest): Promise<{ response: AnalyzeResponse; pack: ResultPack } | null> {
     const { requestId, source, firstSeconds, solverConfig } = request;
     if (firstSeconds !== 0) return null;
     try {
-      const found = await resultPacks.find(source, solverConfig);
+      const found = await resultPacks.find(source, solverConfig, RESULT_REVISION);
       if (!found) return null;
       const response = await openResult(requestId, source, found.result, solverConfig);
       return response.status === 'ok' && responseMismatch(response) === null ? { response, pack: found.pack } : null;
